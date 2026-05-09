@@ -9,50 +9,9 @@
  * - Settings management
  */
 import { Router } from 'express';
-import crypto from 'crypto';
 import pool from '../config/database.js';
 
 const router = Router();
-
-// ─── Simple Token Auth ──────────────────────────────────────────
-// In production, use a proper JWT library. This is a lightweight approach.
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'paxyo2026';
-const TOKEN_SECRET = process.env.TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
-
-// Store active tokens in memory (cleared on server restart)
-const activeTokens = new Set();
-
-function generateToken() {
-    const token = crypto.randomBytes(48).toString('hex');
-    activeTokens.add(token);
-    return token;
-}
-
-function requireAdmin(req, res, next) {
-    const auth = req.headers.authorization;
-    if (!auth || !auth.startsWith('Bearer ')) {
-        return res.status(401).json({ error: 'Unauthorized' });
-    }
-    const token = auth.slice(7);
-    if (!activeTokens.has(token)) {
-        return res.status(401).json({ error: 'Invalid or expired token' });
-    }
-    next();
-}
-
-// ─── Login ──────────────────────────────────────────────────────
-router.post('/login', (req, res) => {
-    const { username, password } = req.body;
-    if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
-        const token = generateToken();
-        return res.json({ success: true, token });
-    }
-    return res.status(401).json({ success: false, error: 'Invalid credentials' });
-});
-
-// Apply admin auth to all routes below
-router.use(requireAdmin);
 
 // ─── Dashboard ──────────────────────────────────────────────────
 router.get('/dashboard', async (req, res) => {

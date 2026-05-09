@@ -2,30 +2,16 @@
 
 const API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
 
-function getToken(): string | null {
-  return localStorage.getItem('admin_token');
-}
-
 async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
-  const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options?.headers as Record<string, string> || {}),
   };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
 
   const res = await fetch(`${API_URL}${endpoint}`, {
     ...options,
     headers,
   });
-
-  if (res.status === 401) {
-    localStorage.removeItem('admin_token');
-    window.location.reload();
-    throw new Error('Unauthorized');
-  }
 
   if (!res.ok) {
     const text = await res.text();
@@ -33,28 +19,6 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
   }
 
   return res.json();
-}
-
-// ─── Auth ───────────────────────────────────────────────────────
-
-export async function adminLogin(username: string, password: string): Promise<{ success: boolean; token: string }> {
-  const data = await adminFetch<{ success: boolean; token: string }>('/admin/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  });
-  if (data.token) {
-    localStorage.setItem('admin_token', data.token);
-  }
-  return data;
-}
-
-export function adminLogout() {
-  localStorage.removeItem('admin_token');
-  window.location.reload();
-}
-
-export function isLoggedIn(): boolean {
-  return !!getToken();
 }
 
 // ─── Dashboard Stats ────────────────────────────────────────────

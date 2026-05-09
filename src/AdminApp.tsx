@@ -1,5 +1,4 @@
-import { useState, useEffect, useCallback, createContext, useContext, useRef } from 'react';
-import { isLoggedIn, adminLogin, adminLogout } from './adminApi';
+import { useState, useCallback, createContext, useContext, useRef } from 'react';
 import { DashboardPage } from './pages/admin/DashboardPage';
 import { UsersPage } from './pages/admin/UsersPage';
 import { OrdersPage } from './pages/admin/OrdersPage';
@@ -47,74 +46,8 @@ const PAGE_TITLES: Record<Page, string> = {
   settings: 'App Settings',
 };
 
-// ─── Login Page ────────────────────────────────────────────────
-function LoginPage({ onLogin }: { onLogin: () => void }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await adminLogin(username, password);
-      if (res.success) onLogin();
-      else setError('Invalid credentials');
-    } catch (err: any) {
-      setError(err.message || 'Login failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="login-page">
-      <div className="login-page__bg" />
-      <form className="login-card" onSubmit={handleSubmit}>
-        <div className="login-card__logo">P</div>
-        <h1 className="login-card__title">Paxyo Admin</h1>
-        <p className="login-card__subtitle">Sign in to your admin dashboard</p>
-
-        {error && <div className="login-card__error">{error}</div>}
-
-        <div className="form-group">
-          <label className="form-label">Username</label>
-          <input
-            className="form-input"
-            type="text"
-            placeholder="Enter username"
-            value={username}
-            onChange={e => setUsername(e.target.value)}
-            autoFocus
-            required
-          />
-        </div>
-
-        <div className="form-group">
-          <label className="form-label">Password</label>
-          <input
-            className="form-input"
-            type="password"
-            placeholder="Enter password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            required
-          />
-        </div>
-
-        <button className="btn btn--primary btn--full" type="submit" disabled={loading}>
-          {loading ? <span className="spinner" /> : 'Sign In'}
-        </button>
-      </form>
-    </div>
-  );
-}
-
 // ─── Main Admin App ────────────────────────────────────────────
 export function AdminApp() {
-  const [authed, setAuthed] = useState(isLoggedIn());
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -131,9 +64,6 @@ export function AdminApp() {
     setSidebarOpen(false);
   }, []);
 
-  if (!authed) {
-    return <LoginPage onLogin={() => setAuthed(true)} />;
-  }
 
   const renderPage = () => {
     switch (currentPage) {
@@ -186,11 +116,7 @@ export function AdminApp() {
             ))}
           </nav>
 
-          <div className="sidebar__footer">
-            <button className="btn btn--danger btn--full btn--sm" onClick={adminLogout}>
-              🚪 Sign Out
-            </button>
-          </div>
+
         </aside>
 
         {/* Mobile overlay */}
