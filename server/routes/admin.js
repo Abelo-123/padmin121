@@ -307,6 +307,8 @@ router.post('/services/custom', async (req, res) => {
         const { service_id, custom_rate, profit_margin, is_enabled, custom_description } = req.body;
         if (!service_id) return res.status(400).json({ error: 'service_id is required' });
 
+        const desc = custom_description !== undefined ? custom_description : null;
+
         await pool.execute(
             `INSERT INTO service_custom (service_id, custom_rate, profit_margin, is_enabled, custom_description) 
              VALUES (?, ?, ?, ?, ?) 
@@ -315,7 +317,7 @@ router.post('/services/custom', async (req, res) => {
              profit_margin = COALESCE(?, profit_margin),
              is_enabled = COALESCE(?, is_enabled),
              custom_description = ?`,
-            [service_id, custom_rate, profit_margin, is_enabled, custom_description, custom_rate, profit_margin, is_enabled, custom_description]
+            [service_id, custom_rate, profit_margin, is_enabled, desc, custom_rate, profit_margin, is_enabled, desc]
         );
 
         return res.json({ success: true });
