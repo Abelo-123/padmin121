@@ -195,6 +195,11 @@ async function migrate() {
         } catch (e) {}
 
         try {
+            await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT AFTER updated_by');
+            console.log('Added custom_description column to service_custom table');
+        } catch (e) {}
+
+        try {
             await conn.execute('CREATE INDEX idx_service_custom_id ON service_custom(service_id)');
             console.log('Added INDEX to service_custom(service_id)');
         } catch (e) {}

@@ -170,6 +170,7 @@ export interface AdminService {
   is_enabled?: boolean;
   profit_margin?: number;
   has_custom?: boolean;
+  custom_description?: string | null;
 }
 
 export async function getAdminServices(): Promise<AdminService[]> {
@@ -181,6 +182,7 @@ export interface ServiceCustomPricing {
   custom_rate: number | null;
   profit_margin: number;
   is_enabled: boolean;
+  custom_description: string | null;
 }
 
 export async function getCustomPricing(): Promise<ServiceCustomPricing[]> {
@@ -191,7 +193,8 @@ export async function setCustomPricing(
   serviceId: number,
   customRate: number | null,
   profitMargin: number | null,
-  isEnabled: boolean | null
+  isEnabled: boolean | null,
+  customDescription: string | null
 ): Promise<{ success: boolean }> {
   return adminFetch('/admin/services/custom', {
     method: 'POST',
@@ -199,7 +202,8 @@ export async function setCustomPricing(
       service_id: serviceId,
       custom_rate: customRate,
       profit_margin: profitMargin,
-      is_enabled: isEnabled
+      is_enabled: isEnabled,
+      custom_description: customDescription
     }),
   });
 }
@@ -215,6 +219,7 @@ export interface ServiceActivity {
   custom_rate: number | null;
   profit_margin: number;
   is_enabled: boolean;
+  custom_description: string | null;
   updated_at: string;
 }
 

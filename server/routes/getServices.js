@@ -99,12 +99,13 @@ router.get('/', async (req, res) => {
         }
 
         try {
-            const [customRows] = await pool.execute('SELECT service_id, custom_rate, profit_margin, is_enabled FROM service_custom');
+            const [customRows] = await pool.execute('SELECT service_id, custom_rate, profit_margin, is_enabled, custom_description FROM service_custom');
             customRows.forEach(row => {
                 customPricingMap[row.service_id] = {
                     custom_rate: row.custom_rate,
                     profit_margin: row.profit_margin,
-                    is_enabled: row.is_enabled
+                    is_enabled: row.is_enabled,
+                    custom_description: row.custom_description
                 };
             });
         } catch (dbErr) {
@@ -146,7 +147,8 @@ router.get('/', async (req, res) => {
                 average_time: adjustmentsMap[svc.service] || 'Not specified',
                 is_enabled: isEnabled,
                 profit_margin: profitMargin,
-                has_custom: !!custom
+                has_custom: !!custom,
+                custom_description: custom ? custom.custom_description : null
             };
         });
 

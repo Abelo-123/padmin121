@@ -12,6 +12,7 @@ export function ServicesPage() {
   const [customRate, setCustomRate] = useState('');
   const [profitMargin, setProfitMargin] = useState('');
   const [isEnabled, setIsEnabled] = useState(true);
+  const [customDescription, setCustomDescription] = useState('');
   const [saving, setSaving] = useState(false);
   const { showToast } = useAdmin();
 
@@ -50,6 +51,7 @@ export function ServicesPage() {
     setCustomRate('');
     setProfitMargin(s.profit_margin?.toString() || '');
     setIsEnabled(s.is_enabled !== false);
+    setCustomDescription(s.custom_description || '');
     setSearch('');
   }
 
@@ -59,7 +61,8 @@ export function ServicesPage() {
     try {
       const rate = customRate ? parseFloat(customRate) : null;
       const margin = profitMargin ? parseFloat(profitMargin) : null;
-      await setCustomPricing(selectedService.service, rate, margin, isEnabled);
+      const desc = customDescription.trim() || null;
+      await setCustomPricing(selectedService.service, rate, margin, isEnabled, desc);
       showToast('success', 'Pricing updated');
       // Force refresh from server to get latest data
       const servicesData = await getAdminServices();
@@ -91,7 +94,7 @@ export function ServicesPage() {
 
   async function handleEnableService(s: ServiceActivity) {
     try {
-      await setCustomPricing(s.service_id, s.custom_rate, s.profit_margin, true);
+      await setCustomPricing(s.service_id, s.custom_rate, s.profit_margin, true, s.custom_description);
       showToast('success', 'Service enabled');
       loadServices();
     } catch (err: any) {
@@ -275,6 +278,17 @@ export function ServicesPage() {
                 placeholder="e.g. 10 for 10% markup"
                 value={profitMargin}
                 onChange={e => setProfitMargin(e.target.value)}
+              />
+            </div>
+            
+            <div className="form-group">
+              <label className="form-label">Service Description / Instructions</label>
+              <textarea
+                className="form-input"
+                style={{ minHeight: '80px', resize: 'vertical', fontFamily: 'inherit', padding: '8px 12px' }}
+                placeholder="Enter detailed description/instructions for the user..."
+                value={customDescription}
+                onChange={e => setCustomDescription(e.target.value)}
               />
             </div>
             
