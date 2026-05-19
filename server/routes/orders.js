@@ -8,7 +8,7 @@ const router = Router();
 // placeOrder: POST /api/orders/place
 router.post('/place', async (req, res) => {
     try {
-        const { service, link, quantity, initData, answer_number, comments, username } = req.body;
+        const { service, link, quantity, initData, answer_number, comments } = req.body;
         
         const tgId = getTelegramUserId(initData);
         if (!tgId) {
@@ -66,7 +66,6 @@ router.post('/place', async (req, res) => {
             });
             if (comments) orderParams.append('comments', comments);
             if (answer_number) orderParams.append('answer_number', answer_number.toString());
-            if (username) orderParams.append('username', username);
 
             const orderRes = await fetch('https://godofpanel.com/api/v2', {
                 method: 'POST',

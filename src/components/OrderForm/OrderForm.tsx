@@ -36,7 +36,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
     const [quantity, setQuantity] = useState('');
     const [comments, setComments] = useState('');
     const [answerNumber, setAnswerNumber] = useState('');
-    const [username, setUsername] = useState('');
     const [submitting, setSubmitting] = useState(false);
     
     // Track which fields user has interacted with (to avoid showing initial errors)
@@ -45,7 +44,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
         quantity?: boolean;
         comments?: boolean;
         answerNumber?: boolean;
-        username?: boolean;
     }>({});
     
     // Field-level error state
@@ -54,7 +52,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
         quantity?: string;
         comments?: string;
         answerNumber?: string;
-        username?: string;
         general?: string;
     }>({});
 
@@ -72,12 +69,7 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
     }, [quantity, service.rate, rateMultiplier, discountPercent]);
 
     const placeholder = getLinkPlaceholder(selectedCategory || '', selectedPlatform || 'other');
-    const showUsername = service.id === 5854 || 
-                         (service.name && (
-                             service.name.toLowerCase().includes('comment owner') || 
-                             service.name.toLowerCase().includes('comment likes')
-                         ));
-    const showComments = !showUsername && ['Custom Comments', 'Custom Comments Package', 'Mentions with Hashtags'].includes(service.type);
+    const showComments = ['Custom Comments', 'Custom Comments Package', 'Mentions with Hashtags'].includes(service.type);
     const showQuantity = service.type !== 'Package';
     const showPoll = service.type === 'Poll';
 
@@ -91,13 +83,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
                 errs.link = 'Link is required';
             } else if (!isValidUrl(link.trim())) {
                 errs.link = 'Please enter a valid URL or username';
-            }
-        }
-        
-        // Username validation (only show if user has interacted with field)
-        if (touched.username && showUsername) {
-            if (!username.trim()) {
-                errs.username = 'Username is required';
             }
         }
         
@@ -149,7 +134,7 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
             isValid: Object.keys(errs).length === 0,
             errors: errs,
         };
-    }, [link, quantity, comments, answerNumber, username, service, charge, user, userCanOrder, showComments, showUsername, showQuantity, showPoll, touched]);
+    }, [link, quantity, comments, answerNumber, service, charge, user, userCanOrder, showComments, showQuantity, showPoll, touched]);
 
     // For backward compatibility
     const isValid = validation.isValid;
@@ -157,7 +142,7 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
     // Submit Handler
     const handleSubmit = async () => {
         // First, mark all fields as touched so validation errors show
-        setTouched({ link: true, quantity: true, comments: true, answerNumber: true, username: true });
+        setTouched({ link: true, quantity: true, comments: true, answerNumber: true });
         
         // Then validate (after touching, errors will show)
         if (!validation.isValid) {
@@ -180,7 +165,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
                 tg_id: user?.id,
                 comments: comments || undefined,
                 answer_number: answerNumber ? parseInt(answerNumber) : undefined,
-                username: username || undefined,
             });
 
             if (response.success) {
@@ -208,7 +192,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
                 setQuantity('');
                 setComments('');
                 setAnswerNumber('');
-                setUsername('');
             } else {
                 // Handle API error response
                 const errorMsg = response.error || 'Failed to place order';
@@ -278,13 +261,13 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
 
     // Closing Confirmation via SDK — protect unsaved form data
     useEffect(() => {
-        if ((link || quantity || username) && !submitting) {
+        if ((link || quantity) && !submitting) {
             enableClosingConfirmation();
         } else {
             disableClosingConfirmation();
         }
         return () => disableClosingConfirmation();
-    }, [link, quantity, username, submitting]);
+    }, [link, quantity, submitting]);
 
     return (
         <>
@@ -320,25 +303,6 @@ export const OrderForm = forwardRef<OrderFormHandle, {}>(function OrderForm(_pro
                 />
                 {validation.errors.link && (
                     <div className="order-form-error">{validation.errors.link}</div>
-                )}
-
-                {showUsername && (
-                    <>
-                        <Input
-                            header="Username of the comment owner"
-                            placeholder="Enter username"
-                            value={username}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                setUsername(e.target.value);
-                                setTouched(prev => ({ ...prev, username: true }));
-                                setErrors(prev => ({ ...prev, username: undefined }));
-                            }}
-                            status={validation.errors.username ? 'error' : 'default'}
-                        />
-                        {validation.errors.username && (
-                            <div className="order-form-error">{validation.errors.username}</div>
-                        )}
-                    </>
                 )}
 
                 {showQuantity && !showComments && (

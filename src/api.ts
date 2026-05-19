@@ -195,7 +195,6 @@ export interface PlaceOrderPayload {
     tg_id?: number;
     comments?: string;
     answer_number?: number;
-    username?: string;
 }
 
 export async function placeOrder(payload: PlaceOrderPayload): Promise<OrderResponse> {
