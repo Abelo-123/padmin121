@@ -2,9 +2,42 @@
 
 const API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
 
+export async function loginAdmin(botToken: string, password: string): Promise<{ success: boolean; token: string; botId: string }> {
+  const res = await fetch(`${API_URL}/admin/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ botToken, password }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  localStorage.setItem('admin_token', data.token);
+  localStorage.setItem('admin_bot_token', botToken);
+  localStorage.setItem('admin_bot_id', data.botId);
+  return data;
+}
+
+export function logoutAdmin() {
+  localStorage.removeItem('admin_token');
+  localStorage.removeItem('admin_bot_token');
+  localStorage.removeItem('admin_bot_id');
+}
+
+export function isLoggedIn(): boolean {
+  return !!localStorage.getItem('admin_token') && !!localStorage.getItem('admin_bot_token');
+}
+
 async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
+  const token = localStorage.getItem('admin_token') || '';
+  const botToken = localStorage.getItem('admin_bot_token') || '';
+  const botId = localStorage.getItem('admin_bot_id') || '';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Authorization': `Bearer ${token}`,
+    'X-Bot-Token': botToken,
+    'X-Bot-Id': botId,
     ...(options?.headers as Record<string, string> || {}),
   };
 
@@ -12,6 +45,12 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
     ...options,
     headers,
   });
+
+  if (res.status === 401) {
+    logoutAdmin();
+    window.location.reload();
+    throw new Error('Unauthorized');
+  }
 
   if (!res.ok) {
     const text = await res.text();
@@ -52,14 +91,17 @@ export interface AdminUser {
   last_deposit: string | null;
   last_order: string | null;
   total_spent: number | null;
+  phone_number?: string | null;
+  phone_verified?: number | boolean;
 }
 
 export type SortBy = 'recent_registration' | 'big_balance' | 'total_spent' | 'recent_active' | 'last_deposit' | 'last_order';
 export type SortOrder = 'asc' | 'desc';
 
-export async function getUsers(page = 1, search = '', sortBy: SortBy = 'last_order', sortOrder: SortOrder = 'desc'): Promise<{ users: AdminUser[]; total: number }> {
+export async function getUsers(page = 1, search = '', username = '', sortBy: SortBy = 'recent_active', sortOrder: SortOrder = 'desc'): Promise<{ users: AdminUser[]; total: number }> {
   const params = new URLSearchParams({ page: String(page), limit: '20' });
   if (search) params.append('search', search);
+  if (username) params.append('username', username);
   if (sortBy) params.append('sortBy', sortBy);
   if (sortOrder) params.append('sortOrder', sortOrder);
   return adminFetch(`/admin/users?${params}`);
@@ -95,7 +137,8 @@ export interface AdminOrder {
   target_link: string;
   quantity: number;
   provider_order_id: string;
-  cost: number;
+  cost?: number;
+  charge?: number;
   status: string;
   start_count: number;
   remains: number;
@@ -262,3 +305,132 @@ export async function sendChatMessage(userId: string, message: string): Promise<
     body: JSON.stringify({ message }),
   });
 }
+
+// ─── Withdrawals ──────────────────────────────────────────────────
+
+export interface AdminWithdrawal {
+  id: number;
+  user_id: string;
+  amount: number;
+  full_name: string;
+  bank_name: string;
+  account_number: string;
+  status: 'pending' | 'done';
+  created_at: string;
+  username?: string;
+  first_name?: string;
+  last_name?: string;
+}
+
+export async function getWithdrawals(): Promise<{ success: boolean; withdrawals: AdminWithdrawal[] }> {
+  return adminFetch<{ success: boolean; withdrawals: AdminWithdrawal[] }>('/admin/withdrawals');
+}
+
+export async function approveWithdrawal(id: number): Promise<{ success: boolean }> {
+  return adminFetch<{ success: boolean }>('/admin/withdrawals/approve', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+  });
+}
+
+// ─── Finance Stats ──────────────────────────────────────────────
+
+export interface FinanceStats {
+  success: boolean;
+  totalRevenue: number;
+  todayRevenue: number;
+  weeklyRevenue: number;
+  monthlyRevenue: number;
+  totalWithdrawn: number;
+  todayWithdrawals: number;
+  weeklyWithdrawals: number;
+  monthlyWithdrawals: number;
+  withdrawableBalance: number;
+  pendingWithdrawals: number;
+  totalWithdrawals: number;
+  totalWithdrawalsCount: number;
+  totalPayingUsers: number;
+  providerCosts: number;
+  revenueGrowth: number;
+}
+
+export async function getFinanceStats(): Promise<FinanceStats> {
+  return adminFetch<FinanceStats>('/admin/finance-stats');
+}
+
+export async function sendTelegramMessage(target: string, message: string, imageUrl?: string): Promise<{ success: boolean; message?: string; results?: Array<{ tg_id: string; name: string; status: string; error?: string }> }> {
+  return adminFetch('/admin/send-telegram', {
+    method: 'POST',
+    body: JSON.stringify({ target, message, imageUrl }),
+  });
+}
+
+// ─── Broadcasts ─────────────────────────────────────────────────
+
+export interface AdminBroadcast {
+  id: number;
+  message: string;
+  image_url: string | null;
+  btn_text: string;
+  btn_url: string;
+  created_at: string;
+  sent_count: number;
+  failed_count: number;
+}
+
+export interface BroadcastMessageDetail {
+  id: number;
+  broadcast_id: number;
+  tg_id: string;
+  telegram_message_id: number;
+  status: 'sent' | 'failed';
+  error_message: string | null;
+  custom_message: string | null;
+  created_at: string;
+  first_name?: string | null;
+  username?: string | null;
+}
+
+export async function getBroadcasts(): Promise<AdminBroadcast[]> {
+  return adminFetch<AdminBroadcast[]>('/admin/broadcasts');
+}
+
+export async function createBroadcast(message: string, imageUrl?: string, btnText?: string, btnUrl?: string): Promise<{ success: boolean; broadcast_id: number; sent_count: number; failed_count: number }> {
+  return adminFetch('/admin/broadcasts', {
+    method: 'POST',
+    body: JSON.stringify({ message, imageUrl, btnText, btnUrl }),
+  });
+}
+
+export async function updateBroadcast(id: number, message: string, imageUrl?: string, btnText?: string, btnUrl?: string): Promise<{ success: boolean; updated_count: number; failed_count: number }> {
+  return adminFetch(`/admin/broadcasts/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ message, imageUrl, btnText, btnUrl }),
+  });
+}
+
+export async function deleteBroadcast(id: number): Promise<{ success: boolean; deleted_count: number; failed_count: number }> {
+  return adminFetch(`/admin/broadcasts/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getBroadcastMessages(broadcastId: number): Promise<BroadcastMessageDetail[]> {
+  return adminFetch<BroadcastMessageDetail[]>(`/admin/broadcasts/${broadcastId}/messages`);
+}
+
+export async function updateSingleBroadcastMessage(msgId: number, message: string, imageUrl?: string): Promise<{ success: boolean }> {
+  return adminFetch(`/admin/broadcasts/messages/${msgId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ message, imageUrl }),
+  });
+}
+
+export async function deleteSingleBroadcastMessage(msgId: number): Promise<{ success: boolean }> {
+  return adminFetch(`/admin/broadcasts/messages/${msgId}`, {
+    method: 'DELETE',
+  });
+}
+
+
+

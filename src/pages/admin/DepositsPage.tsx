@@ -10,7 +10,7 @@ export function DepositsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
-  const { showToast } = useAdmin();
+  const { showToast, navigate } = useAdmin();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,7 +71,11 @@ export function DepositsPage() {
               <tr key={d.id}>
                 <td>#{d.id}</td>
                 <td>
-                  <div className="user-info">
+                  <div
+                    className="user-info user-info--clickable"
+                    onClick={() => navigate('users', { search: d.user_id, highlightUserId: d.user_id })}
+                    title="Click to view user in User Management"
+                  >
                     <div className="user-avatar">{(d.first_name || d.user_id)?.[0]?.toUpperCase() || '?'}</div>
                     <div>
                       <div className="user-info__name">{d.first_name || d.user_id}</div>
@@ -88,19 +92,19 @@ export function DepositsPage() {
             ))}
           </tbody>
         </table>
-
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button className="pagination__btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button>
-            {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-              const p = page <= 3 ? i + 1 : page + i - 2;
-              if (p < 1 || p > totalPages) return null;
-              return <button key={p} className={`pagination__btn ${page === p ? 'pagination__btn--active' : ''}`} onClick={() => setPage(p)}>{p}</button>;
-            })}
-            <button className="pagination__btn" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>›</button>
-          </div>
-        )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="pagination">
+          <button className="pagination__btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button>
+          {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
+            const p = page <= 3 ? i + 1 : page + i - 2;
+            if (p < 1 || p > totalPages) return null;
+            return <button key={p} className={`pagination__btn ${page === p ? 'pagination__btn--active' : ''}`} onClick={() => setPage(p)}>{p}</button>;
+          })}
+          <button className="pagination__btn" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>›</button>
+        </div>
+      )}
     </>
   );
 }

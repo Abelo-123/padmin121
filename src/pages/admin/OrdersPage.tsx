@@ -10,7 +10,7 @@ export function OrdersPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
-  const { showToast } = useAdmin();
+  const { showToast, navigate } = useAdmin();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,7 +74,11 @@ export function OrdersPage() {
               <tr key={o.id}>
                 <td>#{o.id}</td>
                 <td>
-                  <div className="user-info">
+                  <div
+                    className="user-info user-info--clickable"
+                    onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
+                    title="Click to view user in User Management"
+                  >
                     <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
                     <div>
                       <div className="user-info__name">{o.first_name || o.user_id}</div>
@@ -87,7 +91,7 @@ export function OrdersPage() {
                   <a href={o.target_link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>{o.target_link}</a>
                 </td>
                 <td>{o.quantity.toLocaleString()}</td>
-                <td style={{ fontWeight: 600 }}>{Number(o.cost).toFixed(2)}</td>
+                <td style={{ fontWeight: 600 }}>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
                 <td><StatusBadge status={o.status} /></td>
                 <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || '—'}</td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleString()}</td>
@@ -95,19 +99,19 @@ export function OrdersPage() {
             ))}
           </tbody>
         </table>
-
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button className="pagination__btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button>
-            {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-              const p = page <= 3 ? i + 1 : page + i - 2;
-              if (p < 1 || p > totalPages) return null;
-              return <button key={p} className={`pagination__btn ${page === p ? 'pagination__btn--active' : ''}`} onClick={() => setPage(p)}>{p}</button>;
-            })}
-            <button className="pagination__btn" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>›</button>
-          </div>
-        )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="pagination">
+          <button className="pagination__btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button>
+          {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
+            const p = page <= 3 ? i + 1 : page + i - 2;
+            if (p < 1 || p > totalPages) return null;
+            return <button key={p} className={`pagination__btn ${page === p ? 'pagination__btn--active' : ''}`} onClick={() => setPage(p)}>{p}</button>;
+          })}
+          <button className="pagination__btn" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>›</button>
+        </div>
+      )}
     </>
   );
 }

@@ -92,7 +92,11 @@ export function DashboardPage() {
               <tr key={o.id}>
                 <td>#{o.id}</td>
                 <td>
-                  <div className="user-info">
+                  <div
+                    className="user-info user-info--clickable"
+                    onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
+                    title="Click to view user in User Management"
+                  >
                     <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
                     <div>
                       <div className="user-info__name">{o.first_name || o.user_id}</div>
@@ -102,7 +106,7 @@ export function DashboardPage() {
                 </td>
                 <td>{o.service_id}</td>
                 <td>{o.quantity.toLocaleString()}</td>
-                <td>{Number(o.cost).toFixed(2)}</td>
+                <td>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
                 <td><StatusBadge status={o.status} /></td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleDateString()}</td>
               </tr>
@@ -135,7 +139,11 @@ export function DashboardPage() {
               <tr key={d.id}>
                 <td>#{d.id}</td>
                 <td>
-                  <div className="user-info">
+                  <div
+                    className="user-info user-info--clickable"
+                    onClick={() => navigate('users', { search: d.user_id, highlightUserId: d.user_id })}
+                    title="Click to view user in User Management"
+                  >
                     <div className="user-avatar">{(d.first_name || d.user_id)?.[0]?.toUpperCase() || '?'}</div>
                     <div>
                       <div className="user-info__name">{d.first_name || d.user_id}</div>

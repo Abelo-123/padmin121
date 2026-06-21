@@ -36,7 +36,8 @@ export interface Order {
     service_name: string;
     link: string;
     quantity: number;
-    charge: number;
+    charge?: number;
+    cost?: number;
     status: OrderStatus;
     remains: number;
     start_count: number;

@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react-swc';
 import mkcert from 'vite-plugin-mkcert';
 
 export default defineConfig({
-  base: '/mini-app-admin/',
+  base: './',
   css: {
     preprocessorOptions: {
       scss: {
@@ -59,9 +59,9 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: 'https://paxyo.com',
+        target: 'http://localhost:3002',
         changeOrigin: true,
-        secure: true,
+        secure: false,
       },
     },
   },

@@ -13,6 +13,39 @@ import pool from '../config/database.js';
 
 const router = Router();
 
+// Middleware to check admin password auth
+router.use((req, res, next) => {
+    if (req.path === '/login') {
+        return next();
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const adminPass = process.env.ADMIN_PASSWORD || 'paxyo2026';
+    
+    let providedPass = '';
+    const match = authHeader.match(/Bearer\s+(.*)$/i);
+    if (match) {
+        providedPass = match[1];
+    }
+
+    if (!providedPass || providedPass !== adminPass) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    next();
+});
+
+// Login endpoint
+router.post('/login', (req, res) => {
+    const { password } = req.body;
+    const adminPass = process.env.ADMIN_PASSWORD || 'paxyo2026';
+    if (password === adminPass) {
+        return res.json({ success: true, token: adminPass });
+    } else {
+        return res.status(401).json({ success: false, error: 'Invalid password' });
+    }
+});
+
+
 // ─── Dashboard ──────────────────────────────────────────────────
 router.get('/dashboard', async (req, res) => {
     try {
@@ -35,12 +68,21 @@ router.get('/dashboard', async (req, res) => {
             ORDER BY d.created_at DESC LIMIT 10
         `);
 
+        const formattedRecentOrders = recentOrders.map(o => {
+            const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
+            return {
+                ...o,
+                cost: val,
+                charge: val
+            };
+        });
+
         return res.json({
             totalUsers: Number(totalUsers),
             totalOrders: Number(totalOrders),
             totalDeposits: Number(totalDeposits),
             totalRevenue: Number(totalRevenue),
-            recentOrders,
+            recentOrders: formattedRecentOrders,
             recentDeposits,
         });
     } catch (err) {
@@ -61,11 +103,22 @@ router.get('/users', async (req, res) => {
 
         let whereClause = '';
         let params = [];
+        const conditions = [];
 
         if (search) {
-            whereClause = 'WHERE tg_id LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?';
+            conditions.push('(tg_id LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?)');
             const s = `%${search}%`;
-            params = [s, s, s, s];
+            params.push(s, s, s, s);
+        }
+
+        const username = req.query.username || '';
+        if (username) {
+            conditions.push('username LIKE ?');
+            params.push(`%${username}%`);
+        }
+
+        if (conditions.length > 0) {
+            whereClause = 'WHERE ' + conditions.join(' AND ');
         }
 
         const validSortColumns = {
@@ -106,10 +159,11 @@ router.post('/users/balance', async (req, res) => {
         const [[user]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
 
         // Log the transaction
+        const txType = amount >= 0 ? 'bonus' : 'refund';
         await pool.execute(
             `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, description, created_at)
-             VALUES (?, 'admin_adjustment', ?, ?, 'admin', 'Admin balance adjustment', NOW())`,
-            [tg_id, amount, user.balance]
+             VALUES (?, ?, ?, ?, 'admin', 'Admin balance adjustment', NOW())`,
+            [tg_id, txType, amount, user.balance]
         );
 
         return res.json({ success: true, newBalance: parseFloat(user.balance) });
@@ -201,7 +255,16 @@ router.get('/orders', async (req, res) => {
             [...params, String(limit), String(offset)]
         );
 
-        return res.json({ orders, total: Number(total) });
+        const formattedOrders = orders.map(o => {
+            const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
+            return {
+                ...o,
+                cost: val,
+                charge: val
+            };
+        });
+
+        return res.json({ orders: formattedOrders, total: Number(total) });
     } catch (err) {
         console.error('[admin/orders]', err);
         return res.status(500).json({ error: 'Failed to load orders' });
@@ -423,6 +486,711 @@ router.post('/chat/:user_id', async (req, res) => {
     } catch (err) {
         console.error('[admin/chat/send]', err);
         return res.status(500).json({ error: 'Failed to send message' });
+    }
+});
+
+// ─── Withdrawals ─────────────────────────────────────────────────
+router.get('/withdrawals', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(`
+            SELECT w.*, a.username, a.first_name, a.last_name 
+            FROM withdrawals w 
+            LEFT JOIN auth a ON w.user_id = a.tg_id 
+            ORDER BY w.created_at DESC
+        `);
+        return res.json({ success: true, withdrawals: rows });
+    } catch (err) {
+        console.error('[admin/withdrawals]', err);
+        return res.status(500).json({ error: 'Failed to load withdrawals' });
+    }
+});
+
+router.post('/withdrawals/approve', async (req, res) => {
+    try {
+        const { id } = req.body;
+        if (!id) {
+            return res.status(400).json({ error: 'Missing withdrawal ID' });
+        }
+
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+
+            const [withdrawals] = await conn.execute('SELECT * FROM withdrawals WHERE id = ? FOR UPDATE', [id]);
+            const w = withdrawals[0];
+
+            if (!w) {
+                await conn.rollback();
+                conn.release();
+                return res.status(404).json({ error: 'Withdrawal request not found' });
+            }
+
+            if (w.status === 'done') {
+                await conn.rollback();
+                conn.release();
+                return res.status(400).json({ error: 'Withdrawal is already completed' });
+            }
+
+            // Update status to done
+            await conn.execute('UPDATE withdrawals SET status = \'done\' WHERE id = ?', [id]);
+
+            // Notify user
+            await conn.execute(
+                'INSERT INTO alerts (user_id, title, message, type) VALUES (?, ?, ?, \'success\')',
+                [w.user_id, 'Withdrawal Done', `Your withdrawal request of ${parseFloat(w.amount).toFixed(2)} ETB has been marked as DONE and transferred to your bank account!`, 'success']
+            );
+
+            await conn.commit();
+            conn.release();
+
+            return res.json({ success: true });
+        } catch (err) {
+            await conn.rollback();
+            conn.release();
+            throw err;
+        }
+    } catch (err) {
+        console.error('[admin/withdrawals/approve]', err);
+        return res.status(500).json({ error: 'Failed to approve withdrawal' });
+    }
+});
+
+// ─── ROUTE: /admin/finance-stats (GET) ───────────────────────────
+router.get('/finance-stats', async (req, res) => {
+    try {
+        // 1. Revenues (completed deposits)
+        const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
+        const [[{ todayRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as todayRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= CURDATE()");
+        const [[{ weeklyRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as weeklyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)");
+        const [[{ monthlyRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as monthlyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)");
+
+        // Previous week's revenue (for growth %)
+        const [[{ prevWeeklyRevenue }]] = await pool.execute(
+            "SELECT COALESCE(SUM(amount), 0) as prevWeeklyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) AND created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)"
+        );
+
+        // 2. Withdrawals
+        const [[{ totalWithdrawn }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalWithdrawn FROM withdrawals WHERE status = 'done'");
+        const [[{ todayWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as todayWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= CURDATE()");
+        const [[{ weeklyWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as weeklyWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)");
+        const [[{ monthlyWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as monthlyWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)");
+        const [[{ pendingWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as pendingWithdrawals FROM withdrawals WHERE status = 'pending'");
+        const [[{ totalWithdrawalsCount }]] = await pool.execute("SELECT COUNT(*) as totalWithdrawalsCount FROM withdrawals");
+        const [[{ totalWithdrawalsSum }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalWithdrawalsSum FROM withdrawals");
+
+        // 3. Wallet / Withdrawable Balance
+        const [[{ withdrawableBalance }]] = await pool.execute("SELECT COALESCE(SUM(balance), 0) as withdrawableBalance FROM auth");
+
+        // 4. Paying Users
+        const [[{ totalPayingUsers }]] = await pool.execute("SELECT COUNT(DISTINCT user_id) as totalPayingUsers FROM deposits WHERE status IN ('completed', 'success')");
+
+        // 5. Provider Costs (estimate based on profit margin / custom rates)
+        const [orders] = await pool.execute(`
+            SELECT o.*, sc.profit_margin, sc.custom_rate 
+            FROM orders o 
+            LEFT JOIN service_custom sc ON o.service_id = sc.service_id
+        `);
+
+        let providerCosts = 0;
+        orders.forEach(o => {
+            const costVal = o.cost !== undefined && o.cost !== null ? o.cost : o.charge;
+            const cost = costVal ? parseFloat(costVal) : 0;
+            if (cost <= 0) return;
+
+            const margin = o.profit_margin ? parseFloat(o.profit_margin) : 0;
+            const customRate = o.custom_rate ? parseFloat(o.custom_rate) : null;
+
+            if (margin > 0) {
+                providerCosts += cost / (1 + margin / 100);
+            } else if (customRate !== null && customRate > 0) {
+                providerCosts += cost * 0.80; // default 20% margin for custom rates
+            } else {
+                providerCosts += cost / 1.15; // default 15% markup
+            }
+        });
+
+        // 6. Growth calculation
+        const thisWeek = parseFloat(weeklyRevenue);
+        const prevWeek = parseFloat(prevWeeklyRevenue);
+        let revenueGrowth = 0;
+        if (prevWeek > 0) {
+            revenueGrowth = ((thisWeek - prevWeek) / prevWeek) * 100;
+        } else if (thisWeek > 0) {
+            revenueGrowth = 100;
+        }
+
+        return res.json({
+            success: true,
+            totalRevenue: parseFloat(totalRevenue),
+            todayRevenue: parseFloat(todayRevenue),
+            weeklyRevenue: parseFloat(weeklyRevenue),
+            monthlyRevenue: parseFloat(monthlyRevenue),
+            totalWithdrawn: parseFloat(totalWithdrawn),
+            todayWithdrawals: parseFloat(todayWithdrawals),
+            weeklyWithdrawals: parseFloat(weeklyWithdrawals),
+            monthlyWithdrawals: parseFloat(monthlyWithdrawals),
+            withdrawableBalance: parseFloat(withdrawableBalance),
+            pendingWithdrawals: parseFloat(pendingWithdrawals),
+            totalWithdrawals: parseFloat(totalWithdrawalsSum),
+            totalWithdrawalsCount: parseInt(totalWithdrawalsCount),
+            totalPayingUsers: parseInt(totalPayingUsers),
+            providerCosts: parseFloat(providerCosts.toFixed(2)),
+            revenueGrowth: parseFloat(revenueGrowth.toFixed(1))
+        });
+    } catch (err) {
+        console.error('[admin/finance-stats]', err);
+        return res.status(500).json({ error: 'Failed to load finance stats' });
+    }
+});
+
+// Helper to send Telegram message
+async function sendTelegram(tgId, message, imageUrl) {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+    
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: 'Open App 🎵',
+                    web_app: {
+                        url: 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/sendPhoto`;
+        body = {
+            chat_id: String(tgId),
+            photo: imageUrl,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+        if (message) {
+            body.caption = message;
+        }
+    } else {
+        url = `https://api.telegram.org/bot${token}/sendMessage`;
+        body = {
+            chat_id: String(tgId),
+            text: message || '',
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// ─── Send Telegram Route ──────────────────────────────────────────
+router.post('/send-telegram', async (req, res) => {
+    try {
+        const { target, message, imageUrl } = req.body;
+
+        if (!message && !imageUrl) {
+            return res.status(400).json({ error: 'Either message or imageUrl is required' });
+        }
+
+        if (!target) {
+            return res.status(400).json({ error: 'Target is required' });
+        }
+
+        if (target === 'all') {
+            // Broadcast to all users
+            const [users] = await pool.execute('SELECT tg_id, first_name, username FROM auth WHERE tg_id IS NOT NULL');
+            
+            const results = [];
+            
+            // Loop through users and send message
+            for (const user of users) {
+                const personalizedText = message || '';
+                const firstName = user.first_name || 'User';
+                const username = user.username ? `@${user.username}` : '';
+                const displayName = `${firstName} ${username}`.trim() || `User ${user.tg_id}`;
+                
+                const finalMsg = personalizedText
+                    .replace(/{name}/gi, firstName)
+                    .replace(/{first_name}/gi, firstName);
+                
+                try {
+                    await sendTelegram(user.tg_id, finalMsg, imageUrl);
+                    results.push({
+                        tg_id: user.tg_id,
+                        name: displayName,
+                        status: 'success'
+                    });
+                } catch (err) {
+                    console.error(`Failed to send Telegram message to ${user.tg_id}:`, err.message);
+                    results.push({
+                        tg_id: user.tg_id,
+                        name: displayName,
+                        status: 'failed',
+                        error: err.message
+                    });
+                }
+            }
+
+            return res.json({ success: true, results });
+        } else {
+            // Send to a single user
+            // Get user's first name for personalization if target is a tg_id
+            let personalizedText = message || '';
+            try {
+                const [rows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [target]);
+                if (rows.length > 0) {
+                    const firstName = rows[0].first_name || 'User';
+                    personalizedText = personalizedText
+                        .replace(/{name}/gi, firstName)
+                        .replace(/{first_name}/gi, firstName);
+                }
+            } catch (dbErr) {
+                console.error('Failed to fetch user for personalization:', dbErr.message);
+            }
+
+            const tgRes = await sendTelegram(target, personalizedText, imageUrl);
+
+            const [result] = await pool.execute(
+                "INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, 'Open App 🎵', 'https://musical-caramel-cae47e.netlify.app/', NOW())",
+                [message || '', imageUrl || null]
+            );
+            const broadcastId = result.insertId;
+
+            if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
+                await pool.execute(
+                    'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                    [broadcastId, target, tgRes.result.message_id, 'sent', null]
+                );
+            }
+
+            return res.json({ success: true });
+        }
+    } catch (err) {
+        console.error('[admin/send-telegram]', err);
+        return res.status(500).json({ error: err.message || 'Failed to send Telegram message' });
+    }
+});
+
+// Helper to send broadcast Telegram message
+async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+    
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: btnText || 'Open App 🎵',
+                    web_app: {
+                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/sendPhoto`;
+        body = {
+            chat_id: String(tgId),
+            photo: imageUrl,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+        if (message) {
+            body.caption = message;
+        }
+    } else {
+        url = `https://api.telegram.org/bot${token}/sendMessage`;
+        body = {
+            chat_id: String(tgId),
+            text: message || '',
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// Helper to edit Telegram message
+async function editTelegramMessage(tgId, messageId, newMessage, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: btnText || 'Open App 🎵',
+                    web_app: {
+                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/editMessageCaption`;
+        body = {
+            chat_id: String(tgId),
+            message_id: Number(messageId),
+            caption: newMessage,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    } else {
+        url = `https://api.telegram.org/bot${token}/editMessageText`;
+        body = {
+            chat_id: String(tgId),
+            message_id: Number(messageId),
+            text: newMessage,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// Helper to delete Telegram message
+async function deleteTelegramMessage(tgId, messageId) {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const url = `https://api.telegram.org/bot${token}/deleteMessage`;
+    const body = {
+        chat_id: String(tgId),
+        message_id: Number(messageId)
+    };
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    return await response.json();
+}
+
+// Route to get broadcasts list
+router.get('/broadcasts', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(`
+            SELECT b.*, 
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'sent') as sent_count,
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'failed') as failed_count
+            FROM broadcasts b
+            ORDER BY b.created_at DESC
+        `);
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/broadcasts GET]', err);
+        return res.status(500).json({ error: 'Failed to load broadcasts' });
+    }
+});
+
+// Route to create a broadcast
+router.post('/broadcasts', async (req, res) => {
+    try {
+        const { message, imageUrl, btnText, btnUrl } = req.body;
+        if (!message && !imageUrl) {
+            return res.status(400).json({ error: 'Either message or imageUrl is required' });
+        }
+
+        const bText = btnText || 'Open App 🎵';
+        const bUrl = btnUrl || 'https://musical-caramel-cae47e.netlify.app/';
+
+        const [result] = await pool.execute(
+            'INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, ?, ?, NOW())',
+            [message || '', imageUrl || null, bText, bUrl]
+        );
+        const broadcastId = result.insertId;
+
+        const [users] = await pool.execute('SELECT tg_id, first_name FROM auth WHERE tg_id IS NOT NULL');
+
+        let sentCount = 0;
+        let failedCount = 0;
+
+        for (const user of users) {
+            let personalizedText = message || '';
+            const firstName = user.first_name || 'User';
+            personalizedText = personalizedText
+                .replace(/{name}/gi, firstName)
+                .replace(/{first_name}/gi, firstName);
+
+            try {
+                const tgRes = await sendBroadcastMessage(user.tg_id, personalizedText, imageUrl, bText, bUrl);
+                if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
+                    const msgId = tgRes.result.message_id;
+                    await pool.execute(
+                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                        [broadcastId, user.tg_id, msgId, 'sent', null]
+                    );
+                    sentCount++;
+                } else {
+                    await pool.execute(
+                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                        [broadcastId, user.tg_id, 0, 'failed', 'Invalid Telegram response']
+                    );
+                    failedCount++;
+                }
+            } catch (err) {
+                await pool.execute(
+                    'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                    [broadcastId, user.tg_id, 0, 'failed', err.message]
+                );
+                failedCount++;
+            }
+        }
+
+        return res.json({
+            success: true,
+            broadcast_id: broadcastId,
+            sent_count: sentCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts POST]', err);
+        return res.status(500).json({ error: 'Failed to create broadcast' });
+    }
+});
+
+// Route to edit a broadcast
+router.put('/broadcasts/:id', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+        const { message, imageUrl, btnText, btnUrl } = req.body;
+
+        const bText = btnText || 'Open App 🎵';
+        const bUrl = btnUrl || 'https://musical-caramel-cae47e.netlify.app/';
+
+        await pool.execute(
+            'UPDATE broadcasts SET message = ?, image_url = ?, btn_text = ?, btn_url = ? WHERE id = ?',
+            [message || '', imageUrl || null, bText, bUrl, broadcastId]
+        );
+
+        const [messages] = await pool.execute(
+            "SELECT tg_id, telegram_message_id, custom_message FROM broadcast_messages WHERE broadcast_id = ? AND status = 'sent'",
+            [broadcastId]
+        );
+
+        let updatedCount = 0;
+        let failedCount = 0;
+
+        for (const msg of messages) {
+            try {
+                const [uRows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [msg.tg_id]);
+                const firstName = uRows.length > 0 ? (uRows[0].first_name || 'User') : 'User';
+                
+                const textToEdit = msg.custom_message || message || '';
+
+                const personalizedText = textToEdit
+                    .replace(/{name}/gi, firstName)
+                    .replace(/{first_name}/gi, firstName);
+
+                await editTelegramMessage(msg.tg_id, msg.telegram_message_id, personalizedText, imageUrl, bText, bUrl);
+                updatedCount++;
+            } catch (err) {
+                failedCount++;
+            }
+        }
+
+        return res.json({
+            success: true,
+            updated_count: updatedCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts PUT]', err);
+        return res.status(500).json({ error: 'Failed to update broadcast' });
+    }
+});
+
+// Route to delete a broadcast
+router.delete('/broadcasts/:id', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+
+        const [messages] = await pool.execute(
+            "SELECT tg_id, telegram_message_id FROM broadcast_messages WHERE broadcast_id = ? AND status = 'sent'",
+            [broadcastId]
+        );
+
+        let deletedCount = 0;
+        let failedCount = 0;
+
+        for (const msg of messages) {
+            try {
+                await deleteTelegramMessage(msg.tg_id, msg.telegram_message_id);
+                deletedCount++;
+            } catch (err) {
+                failedCount++;
+            }
+        }
+
+        await pool.execute('DELETE FROM broadcasts WHERE id = ?', [broadcastId]);
+
+        return res.json({
+            success: true,
+            deleted_count: deletedCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts DELETE]', err);
+        return res.status(500).json({ error: 'Failed to delete broadcast' });
+    }
+});
+
+// Route to list messages sent for a specific broadcast
+router.get('/broadcasts/:id/messages', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+        const [rows] = await pool.execute(`
+            SELECT bm.*, a.first_name, a.username 
+            FROM broadcast_messages bm
+            LEFT JOIN auth a ON bm.tg_id = a.tg_id
+            WHERE bm.broadcast_id = ?
+            ORDER BY bm.created_at ASC
+        `, [broadcastId]);
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/broadcasts/:id/messages GET]', err);
+        return res.status(500).json({ error: 'Failed to load broadcast messages' });
+    }
+});
+
+// Route to update a specific sent message
+router.put('/broadcasts/messages/:msg_id', async (req, res) => {
+    try {
+        const msgId = req.params.msg_id;
+        const { message, imageUrl } = req.body;
+
+        const [records] = await pool.execute(`
+            SELECT bm.*, b.btn_text, b.btn_url 
+            FROM broadcast_messages bm
+            JOIN broadcasts b ON bm.broadcast_id = b.id
+            WHERE bm.id = ? AND bm.status = 'sent'
+        `, [msgId]);
+        const msgRecord = records[0];
+
+        if (!msgRecord) {
+            return res.status(404).json({ error: 'Sent message record not found or already failed' });
+        }
+
+        await editTelegramMessage(
+            msgRecord.tg_id, 
+            msgRecord.telegram_message_id, 
+            message, 
+            imageUrl, 
+            msgRecord.btn_text, 
+            msgRecord.btn_url
+        );
+
+        await pool.execute('UPDATE broadcast_messages SET custom_message = ? WHERE id = ?', [message, msgId]);
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/broadcasts/messages/:msg_id PUT]', err);
+        return res.status(500).json({ error: 'Failed to update user message' });
+    }
+});
+
+// Route to delete a specific sent message
+router.delete('/broadcasts/messages/:msg_id', async (req, res) => {
+    try {
+        const msgId = req.params.msg_id;
+
+        const [records] = await pool.execute(
+            "SELECT tg_id, telegram_message_id FROM broadcast_messages WHERE id = ? AND status = 'sent'",
+            [msgId]
+        );
+        const msgRecord = records[0];
+
+        if (msgRecord) {
+            await deleteTelegramMessage(msgRecord.tg_id, msgRecord.telegram_message_id);
+        }
+
+        await pool.execute('DELETE FROM broadcast_messages WHERE id = ?', [msgId]);
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/broadcasts/messages/:msg_id DELETE]', err);
+        return res.status(500).json({ error: 'Failed to delete user message' });
     }
 });
 

@@ -106,7 +106,7 @@ export function HistoryPage() {
                                         <span className="order-card__id">#{order.api_order_id}</span>
                                         {order.service_name}
                                     </div>
-                                    <span className="order-card__charge">{formatETB(order.charge)}</span>
+                                    <span className="order-card__charge">{formatETB(order.charge ?? (order as any).cost ?? 0)}</span>
                                 </div>
 
                                 <div className="order-card__link">{order.link}</div>

@@ -69,7 +69,7 @@ export function ChatPage() {
   };
 
   return (
-    <div className="chat-view">
+    <div className={`chat-view ${selectedUserId ? 'chat-view--has-active-session' : ''}`}>
       <div className="chat-view__sessions">
         <div className="chat-view__sessions-header">
           Sessions
@@ -105,8 +105,15 @@ export function ChatPage() {
       <div className="chat-view__main">
         {selectedUserId ? (
           <>
-            <div className="chat-view__main-header">
-              Chatting with {sessions.find(s => s.user_id === selectedUserId)?.first_name || selectedUserId}
+            <div className="chat-view__main-header" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <button 
+                className="btn btn--secondary btn--sm chat-back-btn" 
+                onClick={() => setSelectedUserId(null)}
+                style={{ padding: '4px 8px', fontSize: 12 }}
+              >
+                ← Back
+              </button>
+              <span>Chatting with {sessions.find(s => s.user_id === selectedUserId)?.first_name || selectedUserId}</span>
             </div>
             <div className="chat-view__messages">
               {messages.map(msg => (

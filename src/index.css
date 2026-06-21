@@ -1128,3 +1128,56 @@ a {
   opacity: 0.3;
 }
 
+/* ─── User Redirect Highlight Styles ────────────────────────── */
+.user-info--clickable {
+  cursor: pointer;
+  padding: 4px 8px;
+  margin: -4px -8px;
+  border-radius: var(--radius-sm);
+  transition: background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+  display: inline-flex;
+}
+
+.user-info--clickable:hover {
+  background-color: rgba(99, 102, 241, 0.12);
+  transform: translateX(3px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+@keyframes rowFlash {
+  0% {
+    background-color: rgba(99, 102, 241, 0.45);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.row-highlight-flash td {
+  animation: rowFlash 2.5s cubic-bezier(0.25, 1, 0.5, 1) forwards !important;
+}
+
+/* ─── Chat View Responsive Overrides ─────────────────────────── */
+@media (max-width: 1024px) {
+  .chat-view {
+    height: calc(100vh - var(--header-height) - 30px);
+  }
+  .chat-view__sessions {
+    width: 100% !important;
+  }
+  .chat-view--has-active-session .chat-view__sessions {
+    display: none !important;
+  }
+  .chat-view:not(.chat-view--has-active-session) .chat-view__main {
+    display: none !important;
+  }
+}
+
+@media (min-width: 1025px) {
+  .chat-back-btn {
+    display: none !important;
+  }
+}
+
+
+

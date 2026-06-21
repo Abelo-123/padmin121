@@ -45,6 +45,52 @@ const app = express();
                 )
             `);
 
+            // Ensure withdrawals table exists
+            await conn.execute(`
+                CREATE TABLE IF NOT EXISTS withdrawals (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id VARCHAR(255) NOT NULL,
+                    amount DECIMAL(10, 2) NOT NULL,
+                    full_name VARCHAR(255) NOT NULL,
+                    bank_name VARCHAR(255) NOT NULL,
+                    account_number VARCHAR(255) NOT NULL,
+                    status VARCHAR(50) DEFAULT 'pending',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            `);
+
+            // Ensure broadcasts table exists
+            await conn.execute(`
+                CREATE TABLE IF NOT EXISTS broadcasts (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    message TEXT NOT NULL,
+                    image_url VARCHAR(512) DEFAULT NULL,
+                    btn_text VARCHAR(255) DEFAULT 'Open App 🎵',
+                    btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/',
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            `);
+
+            // Ensure broadcast_messages table exists
+            await conn.execute(`
+                CREATE TABLE IF NOT EXISTS broadcast_messages (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    broadcast_id INT NOT NULL,
+                    tg_id VARCHAR(255) NOT NULL,
+                    telegram_message_id INT NOT NULL,
+                    status VARCHAR(50) DEFAULT 'sent',
+                    error_message TEXT DEFAULT NULL,
+                    custom_message TEXT DEFAULT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (broadcast_id) REFERENCES broadcasts(id) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            `);
+
+            // Alter tables to add new columns if they exist
+            try { await conn.execute("ALTER TABLE broadcasts ADD COLUMN btn_text VARCHAR(255) DEFAULT 'Open App 🎵'"); } catch (e) {}
+            try { await conn.execute("ALTER TABLE broadcasts ADD COLUMN btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/'"); } catch (e) {}
+            try { await conn.execute("ALTER TABLE broadcast_messages ADD COLUMN custom_message TEXT DEFAULT NULL"); } catch (e) {}
+
             // Ensure custom_description column exists in service_custom
             try {
                 await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT');
