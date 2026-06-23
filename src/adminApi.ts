@@ -1,4 +1,4 @@
-// ─── Admin API Client ──────────────────────────────────────────
+// ─── Admin AlPI Client ──────────────────────────────────────────
 
 const API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
 
@@ -11,7 +11,7 @@ export async function loginAdmin(password: string): Promise<{ success: boolean; 
   if (!res.ok) {
     const text = await res.text();
     let msg = text;
-    try { msg = JSON.parse(text)?.error || text; } catch {}
+    try { msg = JSON.parse(text)?.error || text; } catch { }
     throw new Error(msg || `HTTP ${res.status}`);
   }
   const data = await res.json();
