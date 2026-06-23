@@ -29,6 +29,12 @@ export function SettingsPage() {
       showToast('success', `Setting "${key}" updated`);
       // Update local state
       setSettings(prev => prev ? { ...prev, [key]: value } : prev);
+      if (key === 'admin_password') {
+        const oldToken = localStorage.getItem('admin_token') || '';
+        const parts = oldToken.split(':');
+        const username = parts[0] || 'admin';
+        localStorage.setItem('admin_token', `${username}:${value}`);
+      }
     } catch (err: any) {
       showToast('error', err.message);
     } finally {
@@ -109,6 +115,24 @@ export function SettingsPage() {
           value={settings.top_services_ids}
           saving={saving === 'top_services_ids'}
           onSave={(val) => save('top_services_ids', val)}
+        />
+      </div>
+
+      {/* Security Settings */}
+      <div className="settings-card">
+        <h3 className="settings-card__title">🔒 Security Configuration</h3>
+
+        <SettingRow
+          label="Change Admin Password"
+          description="Change the password used to log in for this Bot Token. Ensure you remember the new password."
+          type="text"
+          value="••••••••"
+          saving={saving === 'admin_password'}
+          onSave={(val) => {
+            if (val.trim() && val !== '••••••••') {
+              save('admin_password', val.trim());
+            }
+          }}
         />
       </div>
     </div>

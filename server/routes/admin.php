@@ -1,12 +1,10 @@
 <?php
 /**
- * Admin Routes — Paxyo Admin Panel Backend
+ * Admin Routes — Paxyo Admin Poanel Backend
  */
 
 require_once __DIR__ . '/../config.php';
-require_once __DIR__ . '/../auth.php';
-
-// Auto-create withdrawals table if it does not exist
+require_once __DIR__ . '/../auth.php';// Auto-create withdrawals table if it does not exist
 try {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS withdrawals (
@@ -22,12 +20,23 @@ try {
     ");
 
     $pdo->exec("
+        CREATE TABLE IF NOT EXISTS admin_users (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            username VARCHAR(255) NOT NULL,
+            password VARCHAR(255) NOT NULL,
+            bot_id VARCHAR(50) NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY username_bot_id (username, bot_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ");
+
+    $pdo->exec("
         CREATE TABLE IF NOT EXISTS broadcasts (
             id INT AUTO_INCREMENT PRIMARY KEY,
             message TEXT NOT NULL,
             image_url VARCHAR(512) DEFAULT NULL,
             btn_text VARCHAR(255) DEFAULT 'Open App 🎵',
-            btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/',
+            btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlifyapp/',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     ");
@@ -47,7 +56,7 @@ try {
     ");
 
     try { $pdo->exec("ALTER TABLE broadcasts ADD COLUMN btn_text VARCHAR(255) DEFAULT 'Open App 🎵'"); } catch (Exception $e) {}
-    try { $pdo->exec("ALTER TABLE broadcasts ADD COLUMN btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/'"); } catch (Exception $e) {}
+    try { $pdo->exec("ALTER TABLE broadcasts ADD COLUMN btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlifyapp/'"); } catch (Exception $e) {}
     try { $pdo->exec("ALTER TABLE broadcast_messages ADD COLUMN custom_message TEXT DEFAULT NULL"); } catch (Exception $e) {}
     try { $pdo->exec("ALTER TABLE broadcasts ADD COLUMN bot_id VARCHAR(50) DEFAULT NULL"); } catch (Exception $e) {}
     try { $pdo->exec("ALTER TABLE broadcast_messages ADD COLUMN bot_id VARCHAR(50) DEFAULT NULL"); } catch (Exception $e) {}
@@ -55,98 +64,75 @@ try {
     // Fail silently
 }
 
+global $adminPassword, $adminBotId;
+
 $method = $_SERVER['REQUEST_METHOD'];
 
-// Check auth
+// ─── Read Authorization header ────────────────────────────────────
 $authHeader = '';
-$botTokenHeader = '';
-$botIdHeader = '';
-
 if (isset($_SERVER['HTTP_AUTHORIZATION'])) {
     $authHeader = $_SERVER['HTTP_AUTHORIZATION'];
 } elseif (isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
     $authHeader = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
 } elseif (function_exists('apache_request_headers')) {
-    $headers = apache_request_headers();
-    if (isset($headers['Authorization'])) $authHeader = $headers['Authorization'];
-    elseif (isset($headers['authorization'])) $authHeader = $headers['authorization'];
-}
-
-if (isset($_SERVER['HTTP_X_BOT_TOKEN'])) {
-    $botTokenHeader = $_SERVER['HTTP_X_BOT_TOKEN'];
-} elseif (function_exists('apache_request_headers')) {
-    $headers = apache_request_headers();
-    if (isset($headers['X-Bot-Token'])) $botTokenHeader = $headers['X-Bot-Token'];
-    elseif (isset($headers['x-bot-token'])) $botTokenHeader = $headers['x-bot-token'];
-}
-
-if (isset($_SERVER['HTTP_X_BOT_ID'])) {
-    $botIdHeader = $_SERVER['HTTP_X_BOT_ID'];
-} elseif (function_exists('apache_request_headers')) {
-    $headers = apache_request_headers();
-    if (isset($headers['X-Bot-Id'])) $botIdHeader = $headers['X-Bot-Id'];
-    elseif (isset($headers['x-bot-id'])) $botIdHeader = $headers['x-bot-id'];
+    $reqHeaders = apache_request_headers();
+    if (isset($reqHeaders['Authorization'])) $authHeader = $reqHeaders['Authorization'];
+    elseif (isset($reqHeaders['authorization'])) $authHeader = $reqHeaders['authorization'];
 }
 
 $providedPass = '';
 if (preg_match('/Bearer\s+(.*)$/i', $authHeader, $matches)) {
-    $providedPass = $matches[1];
+    $providedPass = trim($matches[1]);
+}
+
+// ─── Helper: get effective admin password (DB override > env) ─────
+function getEffectiveAdminPassword() {
+    global $pdo, $adminPassword, $adminBotId;
+    try {
+        $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'admin_password' AND bot_id = :bot_id LIMIT 1");
+        $stmt->execute(['bot_id' => $adminBotId]);
+        $row = $stmt->fetch();
+        if ($row && !empty($row['setting_value'])) {
+            return $row['setting_value'];
+        }
+    } catch (Exception $e) { /* fall through */ }
+    return $adminPassword; // env fallback
 }
 
 // ─── ROUTE: /admin/login (POST) ─────────────────────────────────
 if ($route === '/admin/login' && $method === 'POST') {
-    $botToken = isset($requestData['botToken']) ? trim($requestData['botToken']) : '';
     $password = isset($requestData['password']) ? trim($requestData['password']) : '';
-    
-    if (empty($botToken) || strpos($botToken, ':') === false) {
+
+    if (empty($password)) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'error' => 'Valid Bot Token is required']);
+        echo json_encode(['success' => false, 'error' => 'Password is required']);
         exit;
     }
-    
-    $parts = explode(':', $botToken);
-    $botId = $parts[0];
-    
-    // Look up admin password in settings for this bot
-    $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'admin_password' AND bot_id = :bot_id");
-    $stmt->execute(['bot_id' => $botId]);
-    $row = $stmt->fetch();
-    
-    if (!$row) {
-        // Self-initialize password
-        $stmt = $pdo->prepare("INSERT INTO settings (setting_key, bot_id, setting_value) VALUES ('admin_password', :bot_id, :password)");
-        $stmt->execute(['bot_id' => $botId, 'password' => $password]);
-        
-        echo json_encode(['success' => true, 'token' => $password, 'botId' => $botId, 'message' => 'Admin account initialized!']);
+
+    $effective = getEffectiveAdminPassword();
+
+    if ($password === $effective) {
+        echo json_encode(['success' => true, 'token' => $password]);
     } else {
-        $storedPass = $row['setting_value'];
-        if ($password === $storedPass) {
-            echo json_encode(['success' => true, 'token' => $password, 'botId' => $botId]);
-        } else {
-            http_response_code(401);
-            echo json_encode(['success' => false, 'error' => 'Invalid password']);
-        }
+        http_response_code(401);
+        echo json_encode(['success' => false, 'error' => 'Invalid password']);
     }
     exit;
 }
 
+// ─── Auth guard for all other /admin/* routes ────────────────────
 if ($route !== '/admin/login') {
-    if (empty($botIdHeader) || empty($providedPass)) {
+    $effective = getEffectiveAdminPassword();
+    if (empty($providedPass) || $providedPass !== $effective) {
         http_response_code(401);
-        echo json_encode(['error' => 'Unauthorized: Missing credentials headers']);
-        exit;
-    }
-    
-    $stmt = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = 'admin_password' AND bot_id = :bot_id");
-    $stmt->execute(['bot_id' => $botIdHeader]);
-    $row = $stmt->fetch();
-    
-    if (!$row || $providedPass !== $row['setting_value']) {
-        http_response_code(401);
-        echo json_encode(['error' => 'Unauthorized: Invalid credentials']);
+        echo json_encode(['error' => 'Unauthorized: Invalid or missing password']);
         exit;
     }
 }
+
+// The bot_id for scoping data comes from the server env (transparent to admin UI)
+$botIdHeader = $adminBotId;
+
 
 
 // Helper to sanitize database output types
@@ -182,43 +168,88 @@ function formatUserRow($row) {
     return $row;
 }
 
+// ─── ROUTE: /admin/debug-log (GET) ──────────────────────────────
+if ($route === '/admin/debug-log' && $method === 'GET') {
+    header('Content-Type: text/plain');
+    $logFile = __DIR__ . '/dashboard_error.log';
+    if (file_exists($logFile)) {
+        echo file_get_contents($logFile);
+    } else {
+        echo "No debug log file found at: " . $logFile;
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/change-password (POST) ───────────────────────
+if ($route === '/admin/change-password' && $method === 'POST') {
+    $newPassword = isset($requestData['newPassword']) ? trim($requestData['newPassword']) : '';
+
+    if (empty($newPassword) || strlen($newPassword) < 6) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'error' => 'New password must be at least 6 characters']);
+        exit;
+    }
+
+    try {
+        // Store new password in settings table scoped to this bot
+        $stmt = $pdo->prepare("
+            INSERT INTO settings (setting_key, bot_id, setting_value)
+            VALUES ('admin_password', :bot_id, :value)
+            ON DUPLICATE KEY UPDATE setting_value = :value_update
+        ");
+        $stmt->execute(['bot_id' => $adminBotId, 'value' => $newPassword, 'value_update' => $newPassword]);
+        echo json_encode(['success' => true]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['success' => false, 'error' => 'Failed to save new password', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
 // ─── ROUTE: /admin/dashboard (GET) ──────────────────────────────
 if ($route === '/admin/dashboard' && $method === 'GET') {
+    $step = 'start';
     try {
+        $step = 'querying totalUsers count';
         $stmt = $pdo->prepare('SELECT COUNT(*) as totalUsers FROM auth WHERE bot_id = :bot_id');
         $stmt->execute(['bot_id' => $botIdHeader]);
         $totalUsers = (int)$stmt->fetch()['totalUsers'];
 
+        $step = 'querying totalOrders count';
         $stmt = $pdo->prepare('SELECT COUNT(*) as totalOrders FROM orders WHERE bot_id = :bot_id');
         $stmt->execute(['bot_id' => $botIdHeader]);
         $totalOrders = (int)$stmt->fetch()['totalOrders'];
 
+        $step = 'querying totalDeposits count';
         $stmt = $pdo->prepare("SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success') AND bot_id = :bot_id");
         $stmt->execute(['bot_id' => $botIdHeader]);
         $totalDeposits = (int)$stmt->fetch()['totalDeposits'];
 
+        $step = 'querying totalRevenue count';
         $stmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success') AND bot_id = :bot_id");
         $stmt->execute(['bot_id' => $botIdHeader]);
         $totalRevenue = (float)$stmt->fetch()['totalRevenue'];
 
+        $step = 'querying recentOrders';
         $stmt = $pdo->prepare("
             SELECT o.*, a.username, a.first_name 
             FROM orders o 
-            LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id
-            WHERE o.bot_id = :bot_id
+            LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id_auth
+            WHERE o.bot_id = :bot_id_order
             ORDER BY o.created_at DESC LIMIT 10
         ");
-        $stmt->execute(['bot_id' => $botIdHeader]);
+        $stmt->execute(['bot_id_auth' => $botIdHeader, 'bot_id_order' => $botIdHeader]);
         $recentOrders = array_map('formatOrderRow', $stmt->fetchAll());
 
+        $step = 'querying recentDeposits';
         $stmt = $pdo->prepare("
             SELECT d.*, a.username, a.first_name 
             FROM deposits d 
-            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id
-            WHERE d.bot_id = :bot_id
+            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth
+            WHERE d.bot_id = :bot_id_deposit
             ORDER BY d.created_at DESC LIMIT 10
         ");
-        $stmt->execute(['bot_id' => $botIdHeader]);
+        $stmt->execute(['bot_id_auth' => $botIdHeader, 'bot_id_deposit' => $botIdHeader]);
         $recentDeposits = array_map('formatDepositRow', $stmt->fetchAll());
 
         echo json_encode([
@@ -231,7 +262,15 @@ if ($route === '/admin/dashboard' && $method === 'GET') {
         ]);
     } catch (Exception $e) {
         http_response_code(500);
-        echo json_encode(['error' => 'Failed to load dashboard', 'details' => $e->getMessage()]);
+        $debugData = [
+            'error' => 'Failed to load dashboard',
+            'details' => $e->getMessage(),
+            'failed_at_step' => $step,
+            'bot_id_header' => $botIdHeader,
+            'trace' => $e->getTraceAsString()
+        ];
+        file_put_contents(__DIR__ . '/dashboard_error.log', print_r($debugData, true));
+        echo json_encode($debugData);
     }
     exit;
 }
@@ -393,8 +432,8 @@ if ($route === '/admin/alerts' && $method === 'POST') {
         }
 
         if ($target === 'all') {
-            $stmt = $pdo->prepare('INSERT INTO alerts (user_id, title, message, type, bot_id) SELECT tg_id, :title, :message, :type, :bot_id FROM auth WHERE bot_id = :bot_id');
-            $stmt->execute(['title' => $title, 'message' => $message, 'type' => $type, 'bot_id' => $botIdHeader]);
+            $stmt = $pdo->prepare('INSERT INTO alerts (user_id, title, message, type, bot_id) SELECT tg_id, :title, :message, :type, :bot_id_val FROM auth WHERE bot_id = :bot_id_select');
+            $stmt->execute(['title' => $title, 'message' => $message, 'type' => $type, 'bot_id_val' => $botIdHeader, 'bot_id_select' => $botIdHeader]);
         } else {
             $stmt = $pdo->prepare('INSERT INTO alerts (user_id, title, message, type, bot_id) VALUES (:target, :title, :message, :type, :bot_id)');
             $stmt->execute(['target' => $target, 'title' => $title, 'message' => $message, 'type' => $type, 'bot_id' => $botIdHeader]);
@@ -417,8 +456,11 @@ if ($route === '/admin/orders' && $method === 'GET') {
         $status = isset($requestData['status']) ? $requestData['status'] : '';
         $offset = ($page - 1) * $limit;
 
-        $whereClause = 'WHERE o.bot_id = :bot_id';
-        $params = ['bot_id' => $botIdHeader];
+        $whereClause = 'WHERE o.bot_id = :bot_id_order';
+        $params = [
+            'bot_id_order' => $botIdHeader,
+            'bot_id_auth' => $botIdHeader
+        ];
 
         if (!empty($search)) {
             $whereClause .= ' AND (o.user_id LIKE :s1 OR a.username LIKE :s2 OR a.first_name LIKE :s3 OR o.target_link LIKE :s4)';
@@ -434,7 +476,7 @@ if ($route === '/admin/orders' && $method === 'GET') {
         }
 
         // Total
-        $countQuery = "SELECT COUNT(*) as total FROM orders o LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id {$whereClause}";
+        $countQuery = "SELECT COUNT(*) as total FROM orders o LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id_auth {$whereClause}";
         $stmt = $pdo->prepare($countQuery);
         $stmt->execute($params);
         $total = (int)$stmt->fetch()['total'];
@@ -443,7 +485,7 @@ if ($route === '/admin/orders' && $method === 'GET') {
         $dataQuery = "
             SELECT o.*, a.username, a.first_name 
             FROM orders o 
-            LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id
+            LEFT JOIN auth a ON o.user_id = a.tg_id AND a.bot_id = :bot_id_auth
             {$whereClause} 
             ORDER BY o.created_at DESC LIMIT :limit OFFSET :offset
         ";
@@ -474,8 +516,11 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         $status = isset($requestData['status']) ? $requestData['status'] : '';
         $offset = ($page - 1) * $limit;
 
-        $whereClause = 'WHERE d.bot_id = :bot_id';
-        $params = ['bot_id' => $botIdHeader];
+        $whereClause = 'WHERE d.bot_id = :bot_id_deposit';
+        $params = [
+            'bot_id_deposit' => $botIdHeader,
+            'bot_id_auth' => $botIdHeader
+        ];
 
         if (!empty($search)) {
             $whereClause .= ' AND (d.user_id LIKE :s1 OR a.username LIKE :s2 OR a.first_name LIKE :s3 OR d.tx_ref LIKE :s4)';
@@ -491,7 +536,7 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         }
 
         // Total
-        $countQuery = "SELECT COUNT(*) as total FROM deposits d LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id {$whereClause}";
+        $countQuery = "SELECT COUNT(*) as total FROM deposits d LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth {$whereClause}";
         $stmt = $pdo->prepare($countQuery);
         $stmt->execute($params);
         $total = (int)$stmt->fetch()['total'];
@@ -500,12 +545,29 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         $dataQuery = "
             SELECT d.*, a.username, a.first_name 
             FROM deposits d 
-            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id
+            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth
             {$whereClause} 
             ORDER BY d.created_at DESC LIMIT :limit OFFSET :offset
         ";
         $stmt = $pdo->prepare($dataQuery);
-        foreach ($params as $key =>// ─── ROUTE: /admin/settings (GET / POST) ─────────────────────────
+        foreach ($params as $key => $val) {
+            $stmt->bindValue(":{$key}", $val, PDO::PARAM_STR);
+        }
+        $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        $deposits = array_map('formatDepositRow', $stmt->fetchAll());
+
+        echo json_encode(['deposits' => $deposits, 'total' => $total]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to load deposits', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/settings (GET / POST) ─────────────────────────
 if ($route === '/admin/settings') {
     if ($method === 'GET') {
         try {
@@ -541,8 +603,13 @@ if ($route === '/admin/settings') {
                 exit;
             }
 
-            $stmt = $pdo->prepare('INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, :bot_id, :value) ON DUPLICATE KEY UPDATE setting_value = :value_update');
-            $stmt->execute(['key' => $key, 'bot_id' => $botIdHeader, 'value' => $value, 'value_update' => $value]);
+            if ($key === 'admin_password') {
+                $stmt = $pdo->prepare('UPDATE admin_users SET password = :password WHERE username = :username AND bot_id = :bot_id');
+                $stmt->execute(['password' => $value, 'username' => $adminUser, 'bot_id' => $botIdHeader]);
+            } else {
+                $stmt = $pdo->prepare('INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, :bot_id, :value) ON DUPLICATE KEY UPDATE setting_value = :value_update');
+                $stmt->execute(['key' => $key, 'bot_id' => $botIdHeader, 'value' => $value, 'value_update' => $value]);
+            }
 
             echo json_encode(['success' => true]);
         } catch (Exception $e) {
@@ -1255,13 +1322,17 @@ if ($route === '/admin/broadcasts' && $method === 'GET') {
     try {
         $stmt = $pdo->prepare("
             SELECT b.*, 
-                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'sent' AND bm.bot_id = :bot_id) as sent_count,
-                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'failed' AND bm.bot_id = :bot_id) as failed_count
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'sent' AND bm.bot_id = :bot_id_sent) as sent_count,
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'failed' AND bm.bot_id = :bot_id_failed) as failed_count
             FROM broadcasts b
-            WHERE b.bot_id = :bot_id
+            WHERE b.bot_id = :bot_id_main
             ORDER BY b.created_at DESC
         ");
-        $stmt->execute(['bot_id' => $botIdHeader]);
+        $stmt->execute([
+            'bot_id_sent' => $botIdHeader,
+            'bot_id_failed' => $botIdHeader,
+            'bot_id_main' => $botIdHeader
+        ]);
         $rows = $stmt->fetchAll();
         foreach ($rows as &$r) {
             $r['id'] = (int)$r['id'];
@@ -1475,11 +1546,11 @@ if (strpos($route, '/admin/broadcasts/') === 0 && strpos($route, '/messages') !=
             $stmt = $pdo->prepare('
                 SELECT bm.*, a.first_name, a.username 
                 FROM broadcast_messages bm 
-                LEFT JOIN auth a ON bm.tg_id = a.tg_id AND a.bot_id = :bot_id
-                WHERE bm.broadcast_id = :id AND bm.bot_id = :bot_id
+                LEFT JOIN auth a ON bm.tg_id = a.tg_id AND a.bot_id = :bot_id_auth
+                WHERE bm.broadcast_id = :id AND bm.bot_id = :bot_id_bm
                 ORDER BY bm.created_at ASC
             ');
-            $stmt->execute(['id' => $broadcastId, 'bot_id' => $botIdHeader]);
+            $stmt->execute(['id' => $broadcastId, 'bot_id_auth' => $botIdHeader, 'bot_id_bm' => $botIdHeader]);
             $rows = $stmt->fetchAll();
             foreach ($rows as &$r) {
                 $r['id'] = (int)$r['id'];

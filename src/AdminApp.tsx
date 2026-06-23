@@ -9,26 +9,25 @@ import { ChatPage } from './pages/admin/ChatPage';
 import { WithdrawalsPage } from './pages/admin/WithdrawalsPage';
 import { FinancePage } from './pages/admin/FinancePage';
 import { BroadcastPage } from './pages/admin/BroadcastPage';
+import { AccountPage } from './pages/admin/AccountPage';
 import { loginAdmin, logoutAdmin, isLoggedIn } from './adminApi';
 
 function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
-  const [botToken, setBotToken] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    setLoading(false);
-    if (!botToken || !password) return;
-
+    if (!password) return;
     setLoading(true);
     try {
-      await loginAdmin(botToken, password);
+      await loginAdmin(password);
       onLoginSuccess();
     } catch (err: any) {
-      setError(err.message || 'Invalid password or Bot Token');
+      setError(err.message || 'Invalid password');
     } finally {
       setLoading(false);
     }
@@ -49,35 +48,40 @@ function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
         background: 'rgba(255, 255, 255, 0.03)',
         backdropFilter: 'blur(16px)',
         border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 16,
-        padding: '40px 32px',
+        borderRadius: 20,
+        padding: '44px 36px',
         width: '100%',
-        maxWidth: 400,
-        boxShadow: '0 20px 40px rgba(0,0,0,0.4), 0 0 100px rgba(99,102,241,0.15)',
+        maxWidth: 380,
+        boxShadow: '0 20px 60px rgba(0,0,0,0.5), 0 0 120px rgba(99,102,241,0.12)',
         textAlign: 'center'
       }}>
         <div style={{
-          width: 64,
-          height: 64,
+          width: 72,
+          height: 72,
           background: 'linear-gradient(135deg, #6366f1, #a855f7)',
-          borderRadius: 16,
+          borderRadius: 20,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          fontSize: 28,
-          margin: '0 auto 24px',
-          boxShadow: '0 0 30px rgba(99,102,241,0.4)'
+          fontSize: 32,
+          margin: '0 auto 28px',
+          boxShadow: '0 0 40px rgba(99,102,241,0.45)'
         }}>🔑</div>
-        <h2 style={{ fontSize: 24, fontWeight: 800, marginBottom: 8, letterSpacing: '-0.02em' }}>Admin Access</h2>
-        <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 28 }}>Please enter your Bot Token and password</p>
-        
+
+        <h2 style={{ fontSize: 26, fontWeight: 800, marginBottom: 8, letterSpacing: '-0.03em' }}>
+          Admin Access
+        </h2>
+        <p style={{ color: 'rgba(255,255,255,0.45)', fontSize: 14, marginBottom: 32 }}>
+          Enter your password to continue
+        </p>
+
         {error && (
           <div style={{
-            background: 'rgba(239, 68, 68, 0.15)',
+            background: 'rgba(239, 68, 68, 0.12)',
             border: '1px solid rgba(239, 68, 68, 0.3)',
             color: '#ef4444',
             padding: '10px 14px',
-            borderRadius: 8,
+            borderRadius: 10,
             fontSize: 13,
             marginBottom: 20,
             textAlign: 'left'
@@ -87,66 +91,63 @@ function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
         )}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-group" style={{ textAlign: 'left', marginBottom: 20 }}>
-            <label className="form-label" style={{ display: 'block', marginBottom: 8 }}>Bot Token</label>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="123456789:AA..."
-              value={botToken}
-              onChange={e => setBotToken(e.target.value)}
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                background: 'rgba(0, 0, 0, 0.2)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                padding: '12px 16px',
-                borderRadius: 8,
-                color: '#fff',
-                fontSize: 14,
-                outline: 'none',
-                transition: 'border-color 0.2s',
-                marginBottom: 16
-              }}
-              autoFocus
-            />
-            <label className="form-label" style={{ display: 'block', marginBottom: 8 }}>Password</label>
-            <input
-              type="password"
-              className="form-input"
-              placeholder="••••••••"
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                background: 'rgba(0, 0, 0, 0.2)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                padding: '12px 16px',
-                borderRadius: 8,
-                color: '#fff',
-                fontSize: 14,
-                outline: 'none',
-                transition: 'border-color 0.2s'
-              }}
-            />
+          <div style={{ textAlign: 'left', marginBottom: 24 }}>
+            <label style={{ display: 'block', fontSize: 13, color: 'rgba(255,255,255,0.6)', marginBottom: 8, fontWeight: 500 }}>
+              Password
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="••••••••"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                autoFocus
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  background: 'rgba(0, 0, 0, 0.25)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  padding: '14px 48px 14px 16px',
+                  borderRadius: 10,
+                  color: '#fff',
+                  fontSize: 15,
+                  outline: 'none',
+                  transition: 'border-color 0.2s',
+                  letterSpacing: showPassword ? 'normal' : '0.1em',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                style={{
+                  position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)',
+                  background: 'none', border: 'none', cursor: 'pointer',
+                  fontSize: 17, color: 'rgba(255,255,255,0.4)', padding: 0,
+                }}
+              >
+                {showPassword ? '🙈' : '👁️'}
+              </button>
+            </div>
           </div>
+
           <button
             type="submit"
             className="btn btn--primary btn--full"
-            disabled={loading || !botToken || !password}
+            disabled={loading || !password}
             style={{
-              padding: '12px 20px',
-              borderRadius: 8,
-              fontSize: 14,
+              padding: '14px 20px',
+              borderRadius: 10,
+              fontSize: 15,
               fontWeight: 600,
               cursor: 'pointer',
               border: 'none',
               width: '100%',
-              display: 'block'
+              display: 'block',
+              opacity: (loading || !password) ? 0.6 : 1,
+              transition: 'opacity 0.2s',
             }}
           >
-            {loading ? 'Authenticating...' : 'Sign In'}
+            {loading ? '⏳ Signing in...' : 'Sign In →'}
           </button>
         </form>
       </div>
@@ -176,7 +177,7 @@ export const AdminContext = createContext<AdminContextType>({
 export const useAdmin = () => useContext(AdminContext);
 
 // ─── Page Type ─────────────────────────────────────────────────
-type Page = 'dashboard' | 'finance' | 'users' | 'orders' | 'deposits' | 'settings' | 'services' | 'chat' | 'withdrawals' | 'broadcast';
+type Page = 'dashboard' | 'finance' | 'users' | 'orders' | 'deposits' | 'settings' | 'services' | 'chat' | 'withdrawals' | 'broadcast' | 'account';
 
 const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -202,6 +203,7 @@ const PAGE_TITLES: Record<Page, string> = {
   broadcast: 'Real-time Telegram Broadcasting',
   services: 'Service Rates',
   settings: 'App Settings',
+  account: 'My Account',
 };
 
 // ─── Main Admin App ────────────────────────────────────────────
@@ -242,6 +244,7 @@ export function AdminApp() {
       case 'broadcast': return <BroadcastPage />;
       case 'services': return <ServicesPage />;
       case 'settings': return <SettingsPage />;
+      case 'account': return <AccountPage />;
       default: return <DashboardPage />;
     }
   };
@@ -288,8 +291,17 @@ export function AdminApp() {
             ))}
 
             <div
+              className={`sidebar__link ${currentPage === 'account' ? 'sidebar__link--active' : ''}`}
+              style={{ marginTop: 'auto' }}
+              onClick={() => { setCurrentPage('account'); setSidebarOpen(false); }}
+            >
+              <span className="sidebar__link-icon">👤</span>
+              Account
+            </div>
+
+            <div
               className="sidebar__link"
-              style={{ marginTop: 'auto', color: '#ef4444' }}
+              style={{ color: '#ef4444' }}
               onClick={() => { logoutAdmin(); setAuthenticated(false); }}
             >
               <span className="sidebar__link-icon">🚪</span>

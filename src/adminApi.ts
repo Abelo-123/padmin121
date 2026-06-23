@@ -2,42 +2,36 @@
 
 const API_URL = import.meta.env.VITE_NODE_API_URL || '/api';
 
-export async function loginAdmin(botToken: string, password: string): Promise<{ success: boolean; token: string; botId: string }> {
+export async function loginAdmin(password: string): Promise<{ success: boolean; token: string }> {
   const res = await fetch(`${API_URL}/admin/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ botToken, password }),
+    body: JSON.stringify({ password }),
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    let msg = text;
+    try { msg = JSON.parse(text)?.error || text; } catch {}
+    throw new Error(msg || `HTTP ${res.status}`);
   }
   const data = await res.json();
   localStorage.setItem('admin_token', data.token);
-  localStorage.setItem('admin_bot_token', botToken);
-  localStorage.setItem('admin_bot_id', data.botId);
   return data;
 }
 
 export function logoutAdmin() {
   localStorage.removeItem('admin_token');
-  localStorage.removeItem('admin_bot_token');
-  localStorage.removeItem('admin_bot_id');
 }
 
 export function isLoggedIn(): boolean {
-  return !!localStorage.getItem('admin_token') && !!localStorage.getItem('admin_bot_token');
+  return !!localStorage.getItem('admin_token');
 }
 
 async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const token = localStorage.getItem('admin_token') || '';
-  const botToken = localStorage.getItem('admin_bot_token') || '';
-  const botId = localStorage.getItem('admin_bot_id') || '';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${token}`,
-    'X-Bot-Token': botToken,
-    'X-Bot-Id': botId,
     ...(options?.headers as Record<string, string> || {}),
   };
 
@@ -59,6 +53,18 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
 
   return res.json();
 }
+
+export async function changeAdminPassword(newPassword: string): Promise<{ success: boolean }> {
+  const result = await adminFetch<{ success: boolean }>('/admin/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ newPassword }),
+  });
+  // Update the stored token to the new password
+  localStorage.setItem('admin_token', newPassword);
+  return result;
+}
+
+
 
 // ─── Dashboard Stats ────────────────────────────────────────────
 
