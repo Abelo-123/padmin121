@@ -226,6 +226,10 @@ export async function getAdminServices(): Promise<AdminService[]> {
   return adminFetch<AdminService[]>('/services?include_disabled=1');
 }
 
+export async function getAdminServiceById(id: number): Promise<AdminService[]> {
+  return adminFetch<AdminService[]>(`/services?ids=${id}&include_disabled=1`);
+}
+
 export interface ServiceCustomPricing {
   service_id: number;
   custom_rate: number | null;

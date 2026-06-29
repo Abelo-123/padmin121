@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { getAdminServices, setCustomPricing, deleteCustomPricing, getServiceActivity, getDisabledServices, type AdminService, type ServiceActivity } from '../../adminApi';
+import { getAdminServices, setCustomPricing, deleteCustomPricing, getServiceActivity, getDisabledServices, getAdminServiceById, type AdminService, type ServiceActivity } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
 export function ServicesPage() {
@@ -8,6 +8,7 @@ export function ServicesPage() {
   const [disabledServices, setDisabledServices] = useState<ServiceActivity[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [searchingId, setSearchingId] = useState<number | null>(null);
   const [selectedService, setSelectedService] = useState<AdminService | null>(null);
   const [customRate, setCustomRate] = useState('');
   const [profitMargin, setProfitMargin] = useState('');
@@ -35,6 +36,33 @@ export function ServicesPage() {
   }, [showToast]);
 
   useEffect(() => { loadServices(); }, [loadServices]);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const id = parseInt(trimmed, 10);
+      const exists = allServices.some(s => s.service === id);
+      if (!exists) {
+        const timer = setTimeout(async () => {
+          try {
+            setSearchingId(id);
+            const data = await getAdminServiceById(id);
+            if (Array.isArray(data) && data.length > 0) {
+              setAllServices(prev => {
+                if (prev.some(s => s.service === id)) return prev;
+                return [...prev, ...data];
+              });
+            }
+          } catch (err) {
+            console.error('Failed to fetch service by ID:', err);
+          } finally {
+            setSearchingId(null);
+          }
+        }, 350);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [search, allServices]);
 
   const filteredServices = useMemo(() => {
     if (!search.trim()) return [];
@@ -121,7 +149,7 @@ export function ServicesPage() {
             autoFocus
           />
         </div>
-        {search && filteredServices.length > 0 && (
+        {search && (
           <div style={{ 
             marginTop: 8, 
             maxHeight: 300, 
@@ -150,10 +178,50 @@ export function ServicesPage() {
                 <div style={{ fontWeight: 700, color: 'var(--accent)' }}>{Number(s.rate).toFixed(2)} ETB</div>
               </div>
             ))}
+
+            {/^\d+$/.test(search.trim()) && !filteredServices.some(s => s.service === parseInt(search.trim(), 10)) && (
+              <div
+                onClick={() => selectService({
+                  service: parseInt(search.trim(), 10),
+                  name: `Custom Service #${search.trim()}`,
+                  category: 'Manual / Direct Setup',
+                  type: 'Default',
+                  rate: '0.00',
+                  min: 1,
+                  max: 100000,
+                  refill: false,
+                  cancel: false,
+                  is_enabled: true
+                })}
+                style={{
+                  padding: '12px',
+                  cursor: 'pointer',
+                  borderBottom: '1px solid var(--border-color)',
+                  background: 'rgba(99, 102, 241, 0.08)',
+                  color: 'var(--accent)',
+                  fontWeight: 600,
+                  fontSize: 13,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center'
+                }}
+              >
+                <span>⚙️ Configure Service ID #{search.trim()} directly</span>
+                <span style={{ fontSize: 11, opacity: 0.8 }}>Click to set custom pricing</span>
+              </div>
+            )}
+
+            {searchingId && (
+              <div style={{ padding: '10px 12px', color: 'var(--text-muted)', fontSize: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div className="spinner spinner--sm" style={{ width: 12, height: 12, borderWidth: 2 }} />
+                Checking database for Service ID #{searchingId}...
+              </div>
+            )}
+
+            {filteredServices.length === 0 && !/^\d+$/.test(search.trim()) && !loading && !searchingId && (
+              <div style={{ padding: '10px 12px', color: 'var(--text-muted)', fontSize: 13 }}>No services found</div>
+            )}
           </div>
-        )}
-        {search && filteredServices.length === 0 && !loading && (
-          <div style={{ marginTop: 8, color: 'var(--text-muted)', fontSize: 13 }}>No services found</div>
         )}
       </div>
 

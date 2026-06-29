@@ -9,9 +9,9 @@ console.log('[admin-db] DB_USER:', process.env.DB_USER);
 console.log('[admin-db] DB_PASS:', process.env.DB_PASS ? '***' : '(empty)');
 console.log('[admin-db] DB_NAME:', process.env.DB_NAME);
 
-// When running ON the cPanel server, host is always localhost unless DB_HOST is configured
+// When ruhinning ON the cPanel server, host is always localhost unless DB_HOST is configured
 const pool = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost', 
+    host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER,
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
