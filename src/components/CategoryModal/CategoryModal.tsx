@@ -9,7 +9,7 @@ interface Props {
 }
 
 /**
- * CategoryModal — self-contained modal that fetches service data directly.
+ * CategoryModal — self-ddcontained modal that fetches service data directly.
  * 
  * Re-built using TanStack Query for instant caching across modals.
  */
