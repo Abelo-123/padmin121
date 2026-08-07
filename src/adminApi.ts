@@ -185,6 +185,7 @@ export async function getDeposits(page = 1, search = '', status = ''): Promise<{
 
 export interface AdminSettings {
   rate_multiplier: string;
+  min_rate_multiplier?: string;
   discount_percent: string;
   holiday_name: string;
   maintenance_mode: string;

@@ -3,7 +3,7 @@
  *
  * Provides JWT-like token auth and CRUD endpoints for:
  * - Dashboard statistics
- * - User management (list, balance, role)
+ * - Usder management (list, balance, role)
  * - Order history (all users)
  * - Deposit history (all users)
  * - Settings management
@@ -15,13 +15,13 @@ const router = Router();
 
 // Middleware to check admin password auth
 router.use((req, res, next) => {
-    if (req.path === '/login') {
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier') {
         return next();
     }
 
     const authHeader = req.headers.authorization || '';
     const adminPass = process.env.ADMIN_PASSWORD || 'paxyo2026';
-    
+
     let providedPass = '';
     const match = authHeader.match(/Bearer\s+(.*)$/i);
     if (match) {
@@ -325,6 +325,20 @@ router.get('/deposits', async (req, res) => {
 });
 
 // ─── Settings ───────────────────────────────────────────────────
+router.get('/reseller/min-multiplier', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT setting_value FROM settings WHERE setting_key = "min_rate_multiplier" OR setting_key = "rate_multiplier"');
+        let minVal = '55';
+        rows.forEach(r => {
+            if (r.setting_value) minVal = r.setting_value;
+        });
+        return res.json({ min_rate_multiplier: minVal });
+    } catch (err) {
+        console.error('[admin/reseller/min-multiplier]', err);
+        return res.status(500).json({ error: 'Failed to fetch min multiplier' });
+    }
+});
+
 router.get('/settings', async (req, res) => {
     try {
         const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
@@ -333,6 +347,7 @@ router.get('/settings', async (req, res) => {
 
         return res.json({
             rate_multiplier: settings.rate_multiplier || '55',
+            min_rate_multiplier: settings.min_rate_multiplier || settings.rate_multiplier || '55',
             discount_percent: settings.discount_percent || '0',
             holiday_name: settings.holiday_name || '',
             maintenance_mode: settings.maintenance_mode || '0',
@@ -441,7 +456,7 @@ router.get('/services/disabled', async (req, res) => {
     }
 });
 
-    // ─── Support Chat ────────────────────────────────────────────────
+// ─── Support Chat ────────────────────────────────────────────────
 router.get('/chat/sessions', async (req, res) => {
     let conn;
     try {
@@ -659,7 +674,7 @@ async function sendTelegram(tgId, message, imageUrl) {
     if (!token) {
         throw new Error('BOT_TOKEN is not configured');
     }
-    
+
     const replyMarkup = {
         inline_keyboard: [
             [
@@ -734,20 +749,20 @@ router.post('/send-telegram', async (req, res) => {
         if (target === 'all') {
             // Broadcast to all users
             const [users] = await pool.execute('SELECT tg_id, first_name, username FROM auth WHERE tg_id IS NOT NULL');
-            
+
             const results = [];
-            
+
             // Loop through users and send message
             for (const user of users) {
                 const personalizedText = message || '';
                 const firstName = user.first_name || 'User';
                 const username = user.username ? `@${user.username}` : '';
                 const displayName = `${firstName} ${username}`.trim() || `User ${user.tg_id}`;
-                
+
                 const finalMsg = personalizedText
                     .replace(/{name}/gi, firstName)
                     .replace(/{first_name}/gi, firstName);
-                
+
                 try {
                     await sendTelegram(user.tg_id, finalMsg, imageUrl);
                     results.push({
@@ -812,7 +827,7 @@ async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App
     if (!token) {
         throw new Error('BOT_TOKEN is not configured');
     }
-    
+
     const replyMarkup = {
         inline_keyboard: [
             [
@@ -1066,7 +1081,7 @@ router.put('/broadcasts/:id', async (req, res) => {
             try {
                 const [uRows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [msg.tg_id]);
                 const firstName = uRows.length > 0 ? (uRows[0].first_name || 'User') : 'User';
-                
+
                 const textToEdit = msg.custom_message || message || '';
 
                 const personalizedText = textToEdit
@@ -1163,11 +1178,11 @@ router.put('/broadcasts/messages/:msg_id', async (req, res) => {
         }
 
         await editTelegramMessage(
-            msgRecord.tg_id, 
-            msgRecord.telegram_message_id, 
-            message, 
-            imageUrl, 
-            msgRecord.btn_text, 
+            msgRecord.tg_id,
+            msgRecord.telegram_message_id,
+            message,
+            imageUrl,
+            msgRecord.btn_text,
             msgRecord.btn_url
         );
 

@@ -61,6 +61,15 @@ export function SettingsPage() {
         />
 
         <SettingRow
+          label="Minimum Multiplicity Baseline for Resellers"
+          description="Minimum rate multiplier threshold enforced for child panels (e.g., Primora). Resellers cannot set their rate multiplier lower than this value."
+          type="number"
+          value={settings.min_rate_multiplier || settings.rate_multiplier || '55'}
+          saving={saving === 'min_rate_multiplier'}
+          onSave={(val) => save('min_rate_multiplier', val)}
+        />
+
+        <SettingRow
           label="Discount Percent"
           description="Global discount percentage applied to all orders. Set to 0 to disable."
           type="number"
