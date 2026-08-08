@@ -91,11 +91,30 @@ const app = express();
             try { await conn.execute("ALTER TABLE broadcasts ADD COLUMN btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/'"); } catch (e) {}
             try { await conn.execute("ALTER TABLE broadcast_messages ADD COLUMN custom_message TEXT DEFAULT NULL"); } catch (e) {}
 
+
             // Ensure custom_description column exists in service_custom
             try {
                 await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT');
                 console.log('[Startup] Checked/Added custom_description column to service_custom table');
             } catch (e) {}
+
+            // Ensure reseller_withdrawal_requests table exists
+            await conn.execute(`
+                CREATE TABLE IF NOT EXISTS reseller_withdrawal_requests (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    reseller_id VARCHAR(100) NOT NULL,
+                    local_id INT DEFAULT NULL,
+                    amount DECIMAL(10, 2) NOT NULL,
+                    bank_name VARCHAR(255) NOT NULL,
+                    account_number VARCHAR(255) NOT NULL,
+                    account_name VARCHAR(255),
+                    callback_url VARCHAR(512),
+                    status VARCHAR(50) DEFAULT 'pending',
+                    sent_at DATETIME DEFAULT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            `);
+            console.log('[Startup] reseller_withdrawal_requests table checked/created.');
         } finally {
             conn.release();
         }

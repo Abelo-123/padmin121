@@ -13,9 +13,12 @@ import pool from '../config/database.js';
 
 const router = Router();
 
+const JOADMIN_API_KEY = process.env.GODOFPANEL_API_KEY || '';
+
 // Middleware to check admin password auth
 router.use((req, res, next) => {
-    if (req.path === '/login' || req.path === '/reseller/min-multiplier') {
+    // Public: login, reseller min-multiplier (used by resellers), and inbound withdrawal requests
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request') {
         return next();
     }
 
@@ -327,17 +330,158 @@ router.get('/deposits', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
-        const [rows] = await pool.execute('SELECT setting_value FROM settings WHERE setting_key = "min_rate_multiplier" OR setting_key = "rate_multiplier"');
-        let minVal = '55';
+        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("rate_multiplier", "min_rate_multiplier")');
+        let rateMult = '55';
+        let minMult = '55';
         rows.forEach(r => {
-            if (r.setting_value) minVal = r.setting_value;
+            if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
+            if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
         });
-        return res.json({ min_rate_multiplier: minVal });
+        const finalMult = parseFloat(minMult) || parseFloat(rateMult) || 55.0;
+        return res.json({
+            success: true,
+            rate_multiplier: rateMult,
+            min_rate_multiplier: minMult,
+            joadmin_multiplier: finalMult
+        });
     } catch (err) {
         console.error('[admin/reseller/min-multiplier]', err);
         return res.status(500).json({ error: 'Failed to fetch min multiplier' });
     }
 });
+
+// ─── Reseller Withdrawal Request Management ────────────────────────────
+
+// POST /reseller/withdrawal-request — Called BY primora to register withdrawal request
+// Protected by API key (no admin token needed)
+router.post('/reseller/withdrawal-request', async (req, res) => {
+    try {
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || '';
+        if (!JOADMIN_API_KEY || providedKey !== JOADMIN_API_KEY) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+
+        const { reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url } = req.body;
+
+        if (!reseller_id || !amount || !bank_name || !account_number) {
+            return res.status(400).json({ error: 'reseller_id, amount, bank_name, account_number are required' });
+        }
+
+        const [result] = await pool.execute(
+            `INSERT INTO reseller_withdrawal_requests 
+             (reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+            [reseller_id, local_id || null, parseFloat(amount), bank_name, account_number, account_name || '', callback_url || '']
+        );
+
+        return res.json({ success: true, request_id: result.insertId });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-request POST]', err);
+        return res.status(500).json({ error: 'Failed to save withdrawal request' });
+    }
+});
+
+// GET /reseller/withdrawal-requests — List all reseller withdrawal requests
+router.get('/reseller/withdrawal-requests', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(
+            'SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC'
+        );
+        return res.json({ success: true, requests: rows });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-requests GET]', err);
+        return res.status(500).json({ error: 'Failed to load withdrawal requests' });
+    }
+});
+
+// POST /reseller/withdrawal-request/mark-sent — Joadmin marks a request as sent
+router.post('/reseller/withdrawal-request/mark-sent', async (req, res) => {
+    try {
+        const { id } = req.body;
+        if (!id) return res.status(400).json({ error: 'id is required' });
+
+        const [rows] = await pool.execute(
+            'SELECT * FROM reseller_withdrawal_requests WHERE id = ?',
+            [id]
+        );
+        const request = rows[0];
+        if (!request) {
+            return res.status(404).json({ error: 'Request not found' });
+        }
+        if (request.status === 'sent') {
+            return res.json({ success: true, message: 'Already marked as sent' });
+        }
+
+        await pool.execute(
+            "UPDATE reseller_withdrawal_requests SET status = 'sent', sent_at = NOW() WHERE id = ?",
+            [id]
+        );
+
+        // Notify primora via callback
+        if (request.callback_url) {
+            try {
+                await fetch(request.callback_url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-api-key': JOADMIN_API_KEY,
+                    },
+                    body: JSON.stringify({
+                        local_id: request.local_id,
+                        joadmin_request_id: request.id,
+                        reseller_id: request.reseller_id,
+                        amount: request.amount,
+                    }),
+                });
+            } catch (e) {
+                console.error('[reseller/withdrawal-request/mark-sent] Callback failed:', e.message);
+            }
+        }
+
+        return res.json({ success: true, message: 'Marked as sent and primora notified' });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-request/mark-sent]', err);
+        return res.status(500).json({ error: 'Failed to mark as sent' });
+    }
+});
+
+// GET /reseller/list-balances — Query each reseller's public-status
+router.get('/reseller/list-balances', async (req, res) => {
+    // Hardcoded list of known resellers (can be extended later)
+    const resellers = [
+        {
+            id: 'primore',
+            name: 'Primora Admin',
+            url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+        }
+    ];
+
+    const results = [];
+    for (const reseller of resellers) {
+        try {
+            const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${JOADMIN_API_KEY}`, {
+                signal: AbortSignal.timeout(5000)
+            });
+            if (r.ok) {
+                const data = await r.json();
+                results.push({
+                    id: reseller.id,
+                    name: reseller.name,
+                    reseller_balance: data.reseller_balance || 0,
+                    total_deposit: data.total_deposit || 0,
+                    online: true,
+                });
+            } else {
+                results.push({ id: reseller.id, name: reseller.name, online: false, error: `HTTP ${r.status}` });
+            }
+        } catch (e) {
+            results.push({ id: reseller.id, name: reseller.name, online: false, error: e.message });
+        }
+    }
+
+    return res.json({ success: true, resellers: results });
+});
+
 
 router.get('/settings', async (req, res) => {
     try {

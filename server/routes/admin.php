@@ -121,7 +121,7 @@ if ($route === '/admin/login' && $method === 'POST') {
 }
 
 // ─── Auth guard for all other /admin/* routes ────────────────────
-if ($route !== '/admin/login') {
+if ($route !== '/admin/login' && $route !== '/admin/reseller/min-multiplier') {
     $effective = getEffectiveAdminPassword();
     if (empty($providedPass) || $providedPass !== $effective) {
         http_response_code(401);
@@ -567,6 +567,31 @@ if ($route === '/admin/deposits' && $method === 'GET') {
     exit;
 }
 
+// ─── ROUTE: /admin/reseller/min-multiplier (GET) ───────────────
+if ($route === '/admin/reseller/min-multiplier') {
+    try {
+        $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')");
+        $rows = $stmt->fetchAll();
+        $rateMult = '55';
+        $minMult = '55';
+        foreach ($rows as $r) {
+            if ($r['setting_key'] === 'rate_multiplier') $rateMult = $r['setting_value'];
+            if ($r['setting_key'] === 'min_rate_multiplier') $minMult = $r['setting_value'];
+        }
+        $finalMult = (float)$minMult ?: ((float)$rateMult ?: 55.0);
+        echo json_encode([
+            'success' => true,
+            'rate_multiplier' => $rateMult,
+            'min_rate_multiplier' => $minMult,
+            'joadmin_multiplier' => $finalMult
+        ]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to fetch reseller min multiplier', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
 // ─── ROUTE: /admin/settings (GET / POST) ─────────────────────────
 if ($route === '/admin/settings') {
     if ($method === 'GET') {
@@ -580,13 +605,14 @@ if ($route === '/admin/settings') {
             }
 
             echo json_encode([
-                'rate_multiplier'   => isset($settings['rate_multiplier']) ? $settings['rate_multiplier'] : '55',
-                'discount_percent'  => isset($settings['discount_percent']) ? $settings['discount_percent'] : '0',
-                'holiday_name'      => isset($settings['holiday_name']) ? $settings['holiday_name'] : '',
-                'maintenance_mode'  => isset($settings['maintenance_mode']) ? $settings['maintenance_mode'] : '0',
-                'user_can_order'    => isset($settings['user_can_order']) ? $settings['user_can_order'] : '1',
-                'marquee_text'      => isset($settings['marquee_text']) ? $settings['marquee_text'] : '',
-                'top_services_ids'  => isset($settings['top_services_ids']) ? $settings['top_services_ids'] : '',
+                'rate_multiplier'      => isset($settings['rate_multiplier']) ? $settings['rate_multiplier'] : '55',
+                'min_rate_multiplier'  => isset($settings['min_rate_multiplier']) ? $settings['min_rate_multiplier'] : (isset($settings['rate_multiplier']) ? $settings['rate_multiplier'] : '55'),
+                'discount_percent'     => isset($settings['discount_percent']) ? $settings['discount_percent'] : '0',
+                'holiday_name'         => isset($settings['holiday_name']) ? $settings['holiday_name'] : '',
+                'maintenance_mode'     => isset($settings['maintenance_mode']) ? $settings['maintenance_mode'] : '0',
+                'user_can_order'       => isset($settings['user_can_order']) ? $settings['user_can_order'] : '1',
+                'marquee_text'         => isset($settings['marquee_text']) ? $settings['marquee_text'] : '',
+                'top_services_ids'     => isset($settings['top_services_ids']) ? $settings['top_services_ids'] : '',
             ]);
         } catch (Exception $e) {
             http_response_code(500);

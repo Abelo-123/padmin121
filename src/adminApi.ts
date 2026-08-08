@@ -443,5 +443,42 @@ export async function deleteSingleBroadcastMessage(msgId: number): Promise<{ suc
   });
 }
 
+// ─── Reseller Management ─────────────────────────────────────────
 
+export interface ResellerBalance {
+  id: string;
+  name: string;
+  reseller_balance?: number;
+  total_deposit?: number;
+  online: boolean;
+  error?: string;
+}
 
+export interface ResellerWithdrawalRequest {
+  id: number;
+  reseller_id: string;
+  local_id: number | null;
+  amount: number;
+  bank_name: string;
+  account_number: string;
+  account_name: string | null;
+  callback_url: string;
+  status: 'pending' | 'sent';
+  sent_at: string | null;
+  created_at: string;
+}
+
+export async function getResellerBalances(): Promise<{ success: boolean; resellers: ResellerBalance[] }> {
+  return adminFetch<{ success: boolean; resellers: ResellerBalance[] }>('/admin/reseller/list-balances');
+}
+
+export async function getResellerWithdrawalRequests(): Promise<{ success: boolean; requests: ResellerWithdrawalRequest[] }> {
+  return adminFetch<{ success: boolean; requests: ResellerWithdrawalRequest[] }>('/admin/reseller/withdrawal-requests');
+}
+
+export async function markWithdrawalSent(id: number): Promise<{ success: boolean; message?: string }> {
+  return adminFetch<{ success: boolean; message?: string }>('/admin/reseller/withdrawal-request/mark-sent', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+  });
+}
