@@ -453,6 +453,7 @@ router.get('/reseller/list-balances', async (req, res) => {
             id: 'primore',
             name: 'Primora Admin',
             url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+            apiKey: process.env.PRIMORE_API_KEY || '5874c72077ceb857da2ac6ed48816055'
         }
     ];
 
@@ -461,7 +462,7 @@ router.get('/reseller/list-balances', async (req, res) => {
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 5000);
-            const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${JOADMIN_API_KEY}`, {
+            const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 signal: controller.signal
             });
             clearTimeout(timeoutId);
