@@ -459,9 +459,12 @@ router.get('/reseller/list-balances', async (req, res) => {
     const results = [];
     for (const reseller of resellers) {
         try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 5000);
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${JOADMIN_API_KEY}`, {
-                signal: AbortSignal.timeout(5000)
+                signal: controller.signal
             });
+            clearTimeout(timeoutId);
             if (r.ok) {
                 const data = await r.json();
                 results.push({
