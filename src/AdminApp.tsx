@@ -178,12 +178,13 @@ export const AdminContext = createContext<AdminContextType>({
 export const useAdmin = () => useContext(AdminContext);
 
 // ─── Page Type ─────────────────────────────────────────────────
-type Page = 'dashboard' | 'finance' | 'users' | 'orders' | 'deposits' | 'settings' | 'services' | 'withdrawals' | 'broadcast' | 'account' | 'resellers';
+type Page = 'dashboard' | 'finance' | 'users' | 'chat' | 'orders' | 'deposits' | 'settings' | 'services' | 'withdrawals' | 'broadcast' | 'account' | 'resellers';
 
 const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
   { id: 'finance', label: 'Finance', icon: '💵' },
   { id: 'users', label: 'Users', icon: '👥' },
+  { id: 'chat', label: 'Support Chat', icon: '💬' },
   { id: 'orders', label: 'Orders', icon: '📦' },
   { id: 'deposits', label: 'Deposits', icon: '💰' },
   { id: 'withdrawals', label: 'Withdrawals', icon: '💸' },
@@ -197,6 +198,7 @@ const PAGE_TITLES: Record<Page, string> = {
   dashboard: 'Dashboard',
   finance: 'Financial Overview',
   users: 'User Management',
+  chat: 'Support Chat',
   orders: 'Order History',
   deposits: 'Deposit History',
   withdrawals: 'Withdrawals',
