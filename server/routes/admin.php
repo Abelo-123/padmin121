@@ -121,7 +121,7 @@ if ($route === '/admin/login' && $method === 'POST') {
 }
 
 // ─── Auth guard for all other /admin/* routes ────────────────────
-if ($route !== '/admin/login' && $route !== '/admin/reseller/min-multiplier') {
+if ($route !== '/admin/login' && $route !== '/admin/reseller/min-multiplier' && $route !== '/admin/reseller/deposit/public-status' && $route !== '/admin/reseller/withdrawal/confirm') {
     $effective = getEffectiveAdminPassword();
     if (empty($providedPass) || $providedPass !== $effective) {
         http_response_code(401);
@@ -563,6 +563,91 @@ if ($route === '/admin/deposits' && $method === 'GET') {
     } catch (Exception $e) {
         http_response_code(500);
         echo json_encode(['error' => 'Failed to load deposits', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/reseller/deposit/public-status (GET) ───────────
+if ($route === '/admin/reseller/deposit/public-status' && $method === 'GET') {
+    try {
+        $apiKey = getEffectiveAdminPassword();
+        $providedKey = isset($_GET['key']) ? $_GET['key'] : (isset($_SERVER['HTTP_X_API_KEY']) ? $_SERVER['HTTP_X_API_KEY'] : '');
+        if (empty($apiKey) || trim($providedKey) !== trim($apiKey)) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Unauthorized: Invalid API Key']);
+            exit;
+        }
+
+        $botId = $botIdHeader;
+
+        // Calculate total deposit
+        $depStmt = $pdo->prepare("SELECT SUM(amount) as total FROM deposits WHERE status = 'success' AND bot_id = :bot_id");
+        $depStmt->execute(['bot_id' => $botId]);
+        $depRow = $depStmt->fetch();
+        $totalDeposit = (float)($depRow['total'] ?? 0);
+
+        $totalWithdrawn = 0.0;
+        try {
+            $withStmt = $pdo->query("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
+            $withRow = $withStmt->fetch();
+            $totalWithdrawn = (float)($withRow['total'] ?? 0);
+        } catch (PDOException $e) {
+            // Ignore if table does not exist
+        }
+
+        $resellerBalance = $totalDeposit - $totalWithdrawn;
+
+        echo json_encode([
+            'success' => true,
+            'reseller_balance' => $resellerBalance,
+            'total_deposit' => $totalDeposit
+        ]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to fetch public status', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/reseller/withdrawal/confirm (POST) ────────────
+if ($route === '/admin/reseller/withdrawal/confirm' && $method === 'POST') {
+    try {
+        $apiKey = getEffectiveAdminPassword();
+        $providedKey = isset($_SERVER['HTTP_X_API_KEY']) ? $_SERVER['HTTP_X_API_KEY'] : (isset($requestData['api_key']) ? $requestData['api_key'] : '');
+        if (empty($apiKey) || trim($providedKey) !== trim($apiKey)) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Unauthorized: Invalid API Key']);
+            exit;
+        }
+
+        $localId = isset($requestData['local_id']) ? $requestData['local_id'] : null;
+        $joadminRequestId = isset($requestData['joadmin_request_id']) ? $requestData['joadmin_request_id'] : null;
+
+        if (!$localId) {
+            http_response_code(400);
+            echo json_encode(['error' => 'local_id is required']);
+            exit;
+        }
+
+        try {
+            $stmt = $pdo->prepare("UPDATE admin_withdrawals SET status = 'sent', joadmin_request_id = :joadmin_request_id WHERE id = :id");
+            $stmt->execute([
+                'joadmin_request_id' => $joadminRequestId,
+                'id' => $localId
+            ]);
+            if ($stmt->rowCount() === 0) {
+                http_response_code(404);
+                echo json_encode(['error' => 'Withdrawal request not found']);
+                exit;
+            }
+            echo json_encode(['success' => true, 'message' => 'Withdrawal confirmed']);
+        } catch (PDOException $e) {
+            http_response_code(404);
+            echo json_encode(['error' => 'admin_withdrawals table not found or query failed']);
+        }
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to confirm withdrawal', 'details' => $e->getMessage()]);
     }
     exit;
 }

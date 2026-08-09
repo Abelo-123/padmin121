@@ -67,6 +67,37 @@ router.post('/place', async (req, res) => {
             const totalCostUsd = unitRateUsd * (quantity / 1000);
             const totalCostEtb = totalCostUsd * rateMultiplier;
 
+            // Check reseller balance limit if applicable
+            let isReseller = false;
+            let resellerBalance = 0;
+            try {
+                // If admin_withdrawals table does not exist, this query will throw an error and be caught
+                const [withRows] = await conn.execute("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
+                const totalWithdrawn = parseFloat(withRows[0]?.total) || 0;
+
+                const [depRows] = await conn.execute(
+                    "SELECT SUM(amount) as total FROM deposits WHERE status = 'success' AND bot_id = ?",
+                    [botId]
+                );
+                const totalDeposit = parseFloat(depRows[0]?.total) || 0;
+
+                resellerBalance = totalDeposit - totalWithdrawn;
+                isReseller = true;
+            } catch (err) {
+                // If table doesn't exist, this is a standard admin panel (not reseller)
+                if (err.code !== 'ER_NO_SUCH_TABLE' && err.errno !== 1146) {
+                    console.error('[reseller balance check error]', err);
+                }
+            }
+
+            if (isReseller && totalCostEtb > resellerBalance) {
+                await conn.rollback();
+                return res.json({ 
+                    success: false, 
+                    error: 'Unable to place this order. Please contact the administrator. (Error code: 01144)' 
+                });
+            }
+
             if (parseFloat(user.balance) < totalCostEtb) {
                 await conn.rollback();
                 return res.json({ success: false, error: 'Insufficient balance' });

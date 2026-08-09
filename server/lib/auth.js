@@ -33,7 +33,7 @@ function loadBotTokens() {
     }
 }
 
-// Initial load
+// Initiasl load
 loadBotTokens();
 
 export function getBotIdAndUser(initData) {

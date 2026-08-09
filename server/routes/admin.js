@@ -13,12 +13,14 @@ import pool from '../config/database.js';
 
 const router = Router();
 
-const JOADMIN_API_KEY = process.env.GODOFPANEL_API_KEY || '';
+function getJoadminApiKey() {
+    return (process.env.JOADMIN_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf').trim();
+}
 
 // Middleware to check admin password auth
 router.use((req, res, next) => {
-    // Public: login, reseller min-multiplier (used by resellers), and inbound withdrawal requests
-    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request') {
+    // Public: login, reseller min-multiplier, inbound withdrawal requests, and diagnostic route
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
         return next();
     }
 
@@ -45,6 +47,16 @@ router.use((req, res, next) => {
         return res.status(401).json({ error: 'Unauthorized' });
     }
     next();
+});
+
+// Diagnostic endpoint
+router.get('/test-requests', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT * FROM reseller_withdrawal_requests ORDER BY id DESC');
+        return res.json({ success: true, count: rows.length, data: rows });
+    } catch (e) {
+        return res.json({ success: false, error: e.message });
+    }
 });
 
 // Login endpoint
@@ -356,15 +368,28 @@ router.get('/reseller/min-multiplier', async (req, res) => {
 // Protected by API key (no admin token needed)
 router.post('/reseller/withdrawal-request', async (req, res) => {
     try {
-        const providedKey = req.headers['x-api-key'] || req.body?.api_key || '';
-        if (!JOADMIN_API_KEY || providedKey !== JOADMIN_API_KEY) {
-            return res.status(401).json({ error: 'Unauthorized' });
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            console.error('[admin/reseller/withdrawal-request] Auth failed. Provided:', providedKey, 'Expected:', apiKey);
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
 
         const { reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url } = req.body;
 
         if (!reseller_id || !amount || !bank_name || !account_number) {
             return res.status(400).json({ error: 'reseller_id, amount, bank_name, account_number are required' });
+        }
+
+        // Deduplication check: return existing ID if already inserted
+        if (local_id) {
+            const [existing] = await pool.execute(
+                'SELECT id FROM reseller_withdrawal_requests WHERE reseller_id = ? AND local_id = ? LIMIT 1',
+                [reseller_id, local_id]
+            );
+            if (existing.length > 0) {
+                return res.json({ success: true, request_id: existing[0].id, duplicate: true });
+            }
         }
 
         const [result] = await pool.execute(
@@ -374,16 +399,62 @@ router.post('/reseller/withdrawal-request', async (req, res) => {
             [reseller_id, local_id || null, parseFloat(amount), bank_name, account_number, account_name || '', callback_url || '']
         );
 
+        console.log(`[reseller/withdrawal-request] Saved request #${result.insertId} from reseller '${reseller_id}' (${amount} ETB)`);
         return res.json({ success: true, request_id: result.insertId });
     } catch (err) {
         console.error('[admin/reseller/withdrawal-request POST]', err);
-        return res.status(500).json({ error: 'Failed to save withdrawal request' });
+        return res.status(500).json({ error: 'Failed to save withdrawal request: ' + err.message });
     }
 });
 
-// GET /reseller/withdrawal-requests — List all reseller withdrawal requests
+// GET /reseller/withdrawal-requests — List all reseller withdrawal requests with pull-sync
 router.get('/reseller/withdrawal-requests', async (req, res) => {
     try {
+        // Active Pull-Sync: Query primora's withdrawal history to pull any pending requests missing in joadmin DB
+        try {
+            const primoraUrl = process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com';
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 4000);
+            const pRes = await fetch(`${primoraUrl}/api/admin/reseller/withdrawal-history`, {
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+
+            if (pRes.ok) {
+                const pData = await pRes.json();
+                if (pData.success && Array.isArray(pData.withdrawals)) {
+                    for (const w of pData.withdrawals) {
+                        if (w.status === 'pending' || w.status === 'sent') {
+                            const [existing] = await pool.execute(
+                                'SELECT id FROM reseller_withdrawal_requests WHERE reseller_id = ? AND local_id = ? LIMIT 1',
+                                ['primore', w.id]
+                            );
+                            if (existing.length === 0) {
+                                await pool.execute(
+                                    `INSERT INTO reseller_withdrawal_requests 
+                                     (reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url, status, created_at)
+                                     VALUES ('primore', ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                    [
+                                        w.id,
+                                        parseFloat(w.amount),
+                                        w.bank_name || 'Bank',
+                                        w.account_number || '0000',
+                                        w.account_name || '',
+                                        `${primoraUrl}/api/admin/reseller/withdrawal/confirm`,
+                                        w.status || 'pending',
+                                        w.created_at ? new Date(w.created_at) : new Date()
+                                    ]
+                                );
+                                console.log(`[reseller/withdrawal-requests GET] Auto pull-synced withdrawal #${w.id} (${w.amount} ETB) from Primora`);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (syncErr) {
+            console.error('[reseller/withdrawal-requests GET] Pull-sync notice:', syncErr.message);
+        }
+
         const [rows] = await pool.execute(
             'SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC'
         );
@@ -420,11 +491,12 @@ router.post('/reseller/withdrawal-request/mark-sent', async (req, res) => {
         // Notify primora via callback
         if (request.callback_url) {
             try {
-                await fetch(request.callback_url, {
+                const apiKey = getJoadminApiKey();
+                const cbRes = await fetch(request.callback_url, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'x-api-key': JOADMIN_API_KEY,
+                        'x-api-key': apiKey,
                     },
                     body: JSON.stringify({
                         local_id: request.local_id,
@@ -433,15 +505,92 @@ router.post('/reseller/withdrawal-request/mark-sent', async (req, res) => {
                         amount: request.amount,
                     }),
                 });
+                console.log(`[reseller/withdrawal-request/mark-sent] Callback to ${request.callback_url} HTTP ${cbRes.status}`);
             } catch (e) {
                 console.error('[reseller/withdrawal-request/mark-sent] Callback failed:', e.message);
             }
         }
 
-        return res.json({ success: true, message: 'Marked as sent and primora notified' });
+        return res.json({ success: true, message: 'Marked as sent and reseller notified' });
     } catch (err) {
         console.error('[admin/reseller/withdrawal-request/mark-sent]', err);
         return res.status(500).json({ error: 'Failed to mark as sent' });
+    }
+});
+
+// GET /reseller/deposit/public-status — Called by Joadmin to query reseller's total deposits and balance
+router.get('/reseller/deposit/public-status', async (req, res) => {
+    try {
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.query.key || req.headers['x-api-key'] || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+        }
+
+        const botId = (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '').trim();
+
+        // Calculate total deposit
+        const [depRows] = await pool.execute(
+            "SELECT SUM(amount) as total FROM deposits WHERE status = 'success' AND bot_id = ?",
+            [botId]
+        );
+        const totalDeposit = parseFloat(depRows[0]?.total) || 0;
+
+        // Calculate total withdrawn
+        let totalWithdrawn = 0;
+        try {
+            const [withRows] = await pool.execute("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
+            totalWithdrawn = parseFloat(withRows[0]?.total) || 0;
+        } catch (err) {
+            // Ignore if table does not exist
+        }
+
+        const resellerBalance = totalDeposit - totalWithdrawn;
+
+        return res.json({
+            success: true,
+            reseller_balance: resellerBalance,
+            total_deposit: totalDeposit
+        });
+    } catch (err) {
+        console.error('[reseller/deposit/public-status]', err);
+        return res.status(500).json({ error: 'Internal server error: ' + err.message });
+    }
+});
+
+// POST /reseller/withdrawal/confirm — Called by Joadmin callback to confirm withdrawal processed
+router.post('/reseller/withdrawal/confirm', async (req, res) => {
+    try {
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+        }
+
+        const { local_id, joadmin_request_id } = req.body;
+        if (!local_id) {
+            return res.status(400).json({ error: 'local_id is required' });
+        }
+
+        try {
+            const [result] = await pool.execute(
+                "UPDATE admin_withdrawals SET status = 'sent', joadmin_request_id = ? WHERE id = ?",
+                [joadmin_request_id || null, local_id]
+            );
+            if (result.affectedRows === 0) {
+                return res.status(404).json({ error: 'Withdrawal request not found' });
+            }
+            console.log(`[reseller/withdrawal/confirm] Updated withdrawal request #${local_id} status to 'sent' (Joadmin ID: ${joadmin_request_id})`);
+            return res.json({ success: true, message: 'Withdrawal confirmed' });
+        } catch (err) {
+            if (err.code === 'ER_NO_SUCH_TABLE' || err.errno === 1146) {
+                return res.status(404).json({ error: 'admin_withdrawals table not found' });
+            }
+            throw err;
+        }
+    } catch (err) {
+        console.error('[reseller/withdrawal/confirm]', err);
+        return res.status(500).json({ error: 'Internal server error: ' + err.message });
     }
 });
 

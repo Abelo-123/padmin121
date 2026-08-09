@@ -209,6 +209,35 @@ if ($route === '/orders/place') {
 
         $totalCostEtb = (float)number_format($finalRateEtb * ($quantity / 1000), 2, '.', '');
 
+        // Check reseller balance limit if applicable
+        $isReseller = false;
+        $resellerBalance = 0.0;
+        try {
+            // If admin_withdrawals table does not exist, this query will throw a PDOException
+            $withStmt = $pdo->query("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
+            $withRow = $withStmt->fetch();
+            $totalWithdrawn = (float)($withRow['total'] ?? 0);
+
+            $depStmt = $pdo->prepare("SELECT SUM(amount) as total FROM deposits WHERE status = 'success' AND bot_id = :bot_id");
+            $depStmt->execute(['bot_id' => $adminBotId]);
+            $depRow = $depStmt->fetch();
+            $totalDeposit = (float)($depRow['total'] ?? 0);
+
+            $resellerBalance = $totalDeposit - $totalWithdrawn;
+            $isReseller = true;
+        } catch (PDOException $e) {
+            // Table doesn't exist, ignore
+        }
+
+        if ($isReseller && $totalCostEtb > $resellerBalance) {
+            $pdo->rollBack();
+            echo json_encode([
+                'success' => false, 
+                'error' => 'Unable to place this order. Please contact the administrator. (Error code: 01144)'
+            ]);
+            exit;
+        }
+
         if ((float)$user['balance'] < $totalCostEtb) {
             $pdo->rollBack();
             echo json_encode(['success' => false, 'error' => 'Insufficient wallet balance']);
