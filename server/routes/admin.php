@@ -245,11 +245,11 @@ if ($route === '/admin/dashboard' && $method === 'GET') {
         $stmt = $pdo->prepare("
             SELECT d.*, a.username, a.first_name 
             FROM deposits d 
-            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth
-            WHERE d.bot_id = :bot_id_deposit
+            LEFT JOIN auth a ON d.user_id = a.tg_id AND (a.bot_id = :bot_id_auth OR a.bot_id IS NULL OR a.bot_id = '')
+            WHERE (d.bot_id = :bot_id_deposit OR d.bot_id IS NULL OR d.bot_id = '' OR :bot_id_deposit_fallback = '')
             ORDER BY d.created_at DESC LIMIT 10
         ");
-        $stmt->execute(['bot_id_auth' => $botIdHeader, 'bot_id_deposit' => $botIdHeader]);
+        $stmt->execute(['bot_id_auth' => $botIdHeader, 'bot_id_deposit' => $botIdHeader, 'bot_id_deposit_fallback' => $botIdHeader]);
         $recentDeposits = array_map('formatDepositRow', $stmt->fetchAll());
 
         echo json_encode([
@@ -536,7 +536,7 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         $status = isset($requestData['status']) ? $requestData['status'] : '';
         $offset = ($page - 1) * $limit;
 
-        $whereClause = 'WHERE d.bot_id = :bot_id_deposit';
+        $whereClause = 'WHERE (d.bot_id = :bot_id_deposit OR d.bot_id IS NULL OR d.bot_id = \'\')';
         $params = [
             'bot_id_deposit' => $botIdHeader,
             'bot_id_auth' => $botIdHeader
@@ -556,7 +556,7 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         }
 
         // Total
-        $countQuery = "SELECT COUNT(*) as total FROM deposits d LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth {$whereClause}";
+        $countQuery = "SELECT COUNT(*) as total FROM deposits d LEFT JOIN auth a ON d.user_id = a.tg_id AND (a.bot_id = :bot_id_auth OR a.bot_id IS NULL OR a.bot_id = '') {$whereClause}";
         $stmt = $pdo->prepare($countQuery);
         $stmt->execute($params);
         $total = (int)$stmt->fetch()['total'];
@@ -565,7 +565,7 @@ if ($route === '/admin/deposits' && $method === 'GET') {
         $dataQuery = "
             SELECT d.*, a.username, a.first_name 
             FROM deposits d 
-            LEFT JOIN auth a ON d.user_id = a.tg_id AND a.bot_id = :bot_id_auth
+            LEFT JOIN auth a ON d.user_id = a.tg_id AND (a.bot_id = :bot_id_auth OR a.bot_id IS NULL OR a.bot_id = '')
             {$whereClause} 
             ORDER BY d.created_at DESC LIMIT :limit OFFSET :offset
         ";

@@ -58,7 +58,10 @@ $requestData = json_decode($rawInput, true) ?: [];
 $requestData = array_merge($_GET, $_POST, $requestData);
 
 // Route mapping to controller files
-if (strpos($route, '/admin/') === 0 || $route === '/admin') {
+if ($route === '/health' || $route === '/') {
+    echo json_encode(['status' => 'ok', 'service' => 'Paxyo Admin Server', 'time' => date('c')]);
+    exit;
+} elseif (strpos($route, '/admin/') === 0 || $route === '/admin') {
     require_once __DIR__ . '/routes/admin.php';
 } elseif (strpos($route, '/app/') === 0 || $route === '/app') {
     require_once __DIR__ . '/routes/app.php';

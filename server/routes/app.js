@@ -10,7 +10,10 @@ router.get('/settings', async (req, res) => {
     try {
         const initData = req.query.initData || '';
         const { botId } = getBotIdAndUser(initData);
-        let [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE bot_id = ?', [botId]);
+        let [rows] = await pool.execute(
+            'SELECT setting_key, setting_value, bot_id FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
+            [botId, botId]
+        );
         
         if (rows.length === 0) {
             // Seed settings by copying settings from another bot if any exist
@@ -21,7 +24,7 @@ router.get('/settings', async (req, res) => {
                 for (const s of sourceRows) {
                     await pool.execute('INSERT IGNORE INTO settings (setting_key, bot_id, setting_value) VALUES (?, ?, ?)', [s.setting_key, botId, s.setting_value]);
                 }
-                [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE bot_id = ?', [botId]);
+                [rows] = await pool.execute('SELECT setting_key, setting_value, bot_id FROM settings WHERE bot_id = ?', [botId]);
             }
         }
 
@@ -32,10 +35,14 @@ router.get('/settings', async (req, res) => {
             maintenanceMode: false,
             userCanOrder: true,
             marqueeText: 'Welcome to Paxyo SMM!',
-            topServicesIds: []
+            topServicesIds: ''
         };
         
+        const seenKeys = new Set();
         rows.forEach(row => {
+            if (seenKeys.has(row.setting_key)) return;
+            seenKeys.add(row.setting_key);
+
             if (row.setting_key === 'rate_multiplier') settings.rateMultiplier = parseFloat(row.setting_value) || 55;
             if (row.setting_key === 'discount_percent') settings.discountPercent = parseFloat(row.setting_value) || 0;
             if (row.setting_key === 'holiday_name') settings.holidayName = row.setting_value;
@@ -43,16 +50,14 @@ router.get('/settings', async (req, res) => {
             if (row.setting_key === 'user_can_order') settings.userCanOrder = (row.setting_value === '1' || row.setting_value === 'true');
             if (row.setting_key === 'marquee_text') settings.marqueeText = row.setting_value;
             if (row.setting_key === 'top_services_ids') {
-                settings.topServicesIds = row.setting_value
-                    ? row.setting_value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n))
-                    : [];
+                settings.topServicesIds = row.setting_value || '';
             }
         });
 
         return res.json(settings);
     } catch (err) {
         console.error(err);
-        return res.json({ rateMultiplier: 55, discountPercent: 0, holidayName: '', maintenanceMode: false, userCanOrder: true, marqueeText: '', topServicesIds: [] });
+        return res.json({ rateMultiplier: 55, discountPercent: 0, holidayName: '', maintenanceMode: false, userCanOrder: true, marqueeText: '', topServicesIds: '' });
     }
 });
 
@@ -62,8 +67,8 @@ router.get('/recommended', async (req, res) => {
         const initData = req.query.initData || '';
         const { botId } = getBotIdAndUser(initData);
         const [rows] = await pool.execute(
-            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" AND bot_id = ?',
-            [botId]
+            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" AND (bot_id = ? OR bot_id = "" OR bot_id IS NULL) ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END) LIMIT 1',
+            [botId, botId]
         );
         if (rows.length > 0 && rows[0].setting_value) {
             const ids = rows[0].setting_value

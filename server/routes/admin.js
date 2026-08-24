@@ -762,7 +762,13 @@ router.get('/settings', async (req, res) => {
     try {
         const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
         const settings = {};
-        rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
+        rows.forEach(r => {
+            if (r.setting_value && (!settings[r.setting_key] || settings[r.setting_key] === '')) {
+                settings[r.setting_key] = r.setting_value;
+            } else if (!settings[r.setting_key]) {
+                settings[r.setting_key] = r.setting_value;
+            }
+        });
 
         return res.json({
             rate_multiplier: settings.rate_multiplier || '55',
@@ -785,11 +791,29 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
-        );
+        const valStr = value !== undefined && value !== null ? String(value) : '';
+
+        // Upsert for default bot_id = ''
+        try {
+            await pool.execute(
+                'INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, "", ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                [key, valStr, valStr]
+            );
+        } catch (e) {
+            // Fallback for tables without bot_id column
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                [key, valStr, valStr]
+            );
+        }
+
+        // Also update all existing bot-specific rows for this setting key
+        try {
+            await pool.execute(
+                'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
+                [valStr, key]
+            );
+        } catch (e) {}
 
         return res.json({ success: true });
     } catch (err) {

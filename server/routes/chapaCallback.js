@@ -4,7 +4,7 @@
  * GET/POST /api/chapa-callback
  *
  * This is the SAFETY NET. Chapa calls this URL after a payment is completed.
- * Even if the user closes the browser, this will credit the balance.
+ * Even if the duser closes the browser, this will credit the balance.
  *
  * Parameters:
  *   tx_ref (via GET query or POST body)
@@ -111,7 +111,7 @@ async function handleCallback(req, res) {
             return res.json({ success: false, message: 'Payment verification failed' });
         }
     } catch (err) {
-        try { await conn.rollback(); } catch {}
+        try { await conn.rollback(); } catch { }
         conn.release();
         console.error('[chapa_callback] Error:', err);
         return res.json({ success: false, message: 'System error' });

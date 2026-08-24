@@ -52,8 +52,8 @@ export function SettingsPage() {
         <h3 className="settings-card__title">💱 Pricing Configuration</h3>
 
         <SettingRow
-          label="Rate Multiplier (USD → ETB)"
-          description="Service prices from GodOfPanel are in USD. This multiplier converts them to ETB. E.g. 55 means $1 = 55 ETB."
+          label="Profit Margin"
+          description="Profit margin multiplier applied to calculate final service pricing."
           type="number"
           value={settings.rate_multiplier}
           saving={saving === 'rate_multiplier'}
