@@ -127,10 +127,14 @@ export async function getUsers(page = 1, search = '', username = '', sortBy: Sor
   return adminFetch(`/admin/users?${params}`);
 }
 
-export async function updateUserBalance(tgId: string, amount: number): Promise<{ success: boolean; newBalance: number }> {
+export async function updateUserBalance(
+  tgId: string,
+  amount: number,
+  mode: 'set' | 'adjust' = 'adjust'
+): Promise<{ success: boolean; newBalance: number }> {
   return adminFetch('/admin/users/balance', {
     method: 'POST',
-    body: JSON.stringify({ tg_id: tgId, amount }),
+    body: JSON.stringify({ tg_id: tgId, amount, mode }),
   });
 }
 
@@ -193,6 +197,17 @@ export async function getDeposits(page = 1, search = '', status = ''): Promise<{
   if (search) params.append('search', search);
   if (status) params.append('status', status);
   return adminFetch(`/admin/deposits?${params}`);
+}
+
+export async function updateDepositStatus(
+  depositId: number,
+  status: string,
+  updateBalance = false
+): Promise<{ success: boolean; old_status?: string; new_status?: string; new_balance?: number | null; message?: string }> {
+  return adminFetch('/admin/deposits/status', {
+    method: 'POST',
+    body: JSON.stringify({ deposit_id: depositId, status, update_balance: updateBalance }),
+  });
 }
 
 // ─── Settings ───────────────────────────────────────────────────

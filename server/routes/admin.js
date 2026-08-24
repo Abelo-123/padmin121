@@ -175,23 +175,48 @@ router.get('/users', async (req, res) => {
 
 router.post('/users/balance', async (req, res) => {
     try {
-        const { tg_id, amount } = req.body;
+        const { tg_id, amount, mode = 'adjust' } = req.body;
         if (!tg_id || amount === undefined) {
             return res.status(400).json({ error: 'tg_id and amount are required' });
         }
 
-        await pool.execute('UPDATE auth SET balance = balance + ? WHERE tg_id = ?', [amount, tg_id]);
-        const [[user]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
+        const numAmount = parseFloat(amount);
+        if (isNaN(numAmount)) {
+            return res.status(400).json({ error: 'Invalid amount' });
+        }
+
+        const [[existingUser]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
+        if (!existingUser) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        const currentBal = parseFloat(existingUser.balance) || 0;
+        let newBal = 0;
+        let diff = 0;
+        let desc = 'Admin balance adjustment';
+
+        if (mode === 'set') {
+            newBal = numAmount;
+            diff = newBal - currentBal;
+            desc = `Admin set balance directly to ${newBal.toFixed(2)} ETB`;
+            await pool.execute('UPDATE auth SET balance = ? WHERE tg_id = ?', [newBal, tg_id]);
+        } else {
+            diff = numAmount;
+            await pool.execute('UPDATE auth SET balance = balance + ? WHERE tg_id = ?', [diff, tg_id]);
+            const [[updatedUser]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
+            newBal = parseFloat(updatedUser.balance) || 0;
+            desc = diff >= 0 ? `Admin added ${diff.toFixed(2)} ETB` : `Admin deducted ${Math.abs(diff).toFixed(2)} ETB`;
+        }
 
         // Log the transaction
-        const txType = amount >= 0 ? 'bonus' : 'refund';
+        const txType = diff >= 0 ? 'bonus' : 'refund';
         await pool.execute(
             `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, description, created_at)
-             VALUES (?, ?, ?, ?, 'admin', 'Admin balance adjustment', NOW())`,
-            [tg_id, txType, amount, user.balance]
+             VALUES (?, ?, ?, ?, 'admin', ?, NOW())`,
+            [tg_id, txType, diff, newBal, desc]
         );
 
-        return res.json({ success: true, newBalance: parseFloat(user.balance) });
+        return res.json({ success: true, newBalance: newBal });
     } catch (err) {
         console.error('[admin/users/balance]', err);
         return res.status(500).json({ error: 'Failed to update balance' });
@@ -336,6 +361,103 @@ router.get('/deposits', async (req, res) => {
     } catch (err) {
         console.error('[admin/deposits]', err);
         return res.status(500).json({ error: 'Failed to load deposits' });
+    }
+});
+
+router.post('/deposits/status', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { deposit_id, status, update_balance = false } = req.body;
+        if (!deposit_id || !status) {
+            conn.release();
+            return res.status(400).json({ error: 'deposit_id and status are required' });
+        }
+
+        const validStatuses = ['completed', 'success', 'pending', 'failed', 'expired', 'cancelled'];
+        if (!validStatuses.includes(status)) {
+            conn.release();
+            return res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        }
+
+        await conn.beginTransaction();
+
+        const [rows] = await conn.execute('SELECT * FROM deposits WHERE id = ? FOR UPDATE', [deposit_id]);
+        const deposit = rows[0];
+
+        if (!deposit) {
+            await conn.rollback();
+            conn.release();
+            return res.status(404).json({ error: 'Deposit not found' });
+        }
+
+        const oldStatus = deposit.status;
+        const depositAmount = parseFloat(deposit.amount) || 0;
+        const userId = String(deposit.user_id);
+        const isNewSuccess = status === 'completed' || status === 'success';
+        const isOldSuccess = oldStatus === 'completed' || oldStatus === 'success';
+
+        // Update deposit status and completed_at timestamp
+        if (isNewSuccess && !deposit.completed_at) {
+            await conn.execute(
+                'UPDATE deposits SET status = ?, completed_at = NOW() WHERE id = ?',
+                [status, deposit_id]
+            );
+        } else {
+            await conn.execute(
+                'UPDATE deposits SET status = ? WHERE id = ?',
+                [status, deposit_id]
+            );
+        }
+
+        let newBalance = null;
+
+        if (update_balance) {
+            if (isNewSuccess && !isOldSuccess) {
+                // Transitioning to success: Credit user balance
+                await conn.execute(
+                    'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ?',
+                    [depositAmount, userId]
+                );
+                const [[u]] = await conn.execute('SELECT balance FROM auth WHERE tg_id = ?', [userId]);
+                newBalance = parseFloat(u?.balance || 0);
+
+                await conn.execute(
+                    `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                     VALUES (?, 'deposit', ?, ?, 'deposit', ?, ?, NOW())`,
+                    [userId, depositAmount, newBalance, deposit_id, `Admin approved deposit #${deposit_id} (${status})`]
+                );
+            } else if (!isNewSuccess && isOldSuccess) {
+                // Transitioning from success to non-success: Deduct user balance
+                await conn.execute(
+                    'UPDATE auth SET balance = GREATEST(0, balance - ?) WHERE tg_id = ?',
+                    [depositAmount, userId]
+                );
+                const [[u]] = await conn.execute('SELECT balance FROM auth WHERE tg_id = ?', [userId]);
+                newBalance = parseFloat(u?.balance || 0);
+
+                await conn.execute(
+                    `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                     VALUES (?, 'refund', ?, ?, 'deposit', ?, ?, NOW())`,
+                    [userId, -depositAmount, newBalance, deposit_id, `Admin changed deposit #${deposit_id} status from ${oldStatus} to ${status}`]
+                );
+            }
+        }
+
+        await conn.commit();
+        conn.release();
+
+        return res.json({
+            success: true,
+            old_status: oldStatus,
+            new_status: status,
+            new_balance: newBalance,
+            message: `Deposit #${deposit_id} status updated to '${status}'`
+        });
+    } catch (err) {
+        try { await conn.rollback(); } catch {}
+        conn.release();
+        console.error('[admin/deposits/status]', err);
+        return res.status(500).json({ error: 'Failed to update deposit status: ' + err.message });
     }
 });
 

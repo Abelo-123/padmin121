@@ -350,6 +350,7 @@ if ($route === '/admin/users/balance' && $method === 'POST') {
     try {
         $tgId = isset($requestData['tg_id']) ? $requestData['tg_id'] : null;
         $amount = isset($requestData['amount']) ? (float)$requestData['amount'] : null;
+        $mode = isset($requestData['mode']) ? $requestData['mode'] : 'adjust';
 
         if (empty($tgId) || $amount === null) {
             http_response_code(400);
@@ -358,9 +359,6 @@ if ($route === '/admin/users/balance' && $method === 'POST') {
         }
 
         $pdo->beginTransaction();
-
-        $stmt = $pdo->prepare('UPDATE auth SET balance = balance + :amount WHERE tg_id = :tg_id AND bot_id = :bot_id');
-        $stmt->execute(['amount' => $amount, 'tg_id' => $tgId, 'bot_id' => $botIdHeader]);
 
         $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id AND bot_id = :bot_id');
         $stmt->execute(['tg_id' => $tgId, 'bot_id' => $botIdHeader]);
@@ -373,19 +371,41 @@ if ($route === '/admin/users/balance' && $method === 'POST') {
             exit;
         }
 
-        $newBalance = (float)$user['balance'];
+        $currentBal = (float)$user['balance'];
+        $newBal = 0.0;
+        $diff = 0.0;
+        $desc = 'Admin balance adjustment';
+
+        if ($mode === 'set') {
+            $newBal = $amount;
+            $diff = $newBal - $currentBal;
+            $desc = 'Admin set balance directly to ' . number_format($newBal, 2, '.', '') . ' ETB';
+
+            $stmt = $pdo->prepare('UPDATE auth SET balance = :balance WHERE tg_id = :tg_id AND bot_id = :bot_id');
+            $stmt->execute(['balance' => $newBal, 'tg_id' => $tgId, 'bot_id' => $botIdHeader]);
+        } else {
+            $diff = $amount;
+            $stmt = $pdo->prepare('UPDATE auth SET balance = balance + :amount WHERE tg_id = :tg_id AND bot_id = :bot_id');
+            $stmt->execute(['amount' => $diff, 'tg_id' => $tgId, 'bot_id' => $botIdHeader]);
+
+            $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id AND bot_id = :bot_id');
+            $stmt->execute(['tg_id' => $tgId, 'bot_id' => $botIdHeader]);
+            $updatedUser = $stmt->fetch();
+            $newBal = (float)($updatedUser['balance'] ?? 0);
+            $desc = ($diff >= 0) ? ('Admin added ' . number_format($diff, 2, '.', '') . ' ETB') : ('Admin deducted ' . number_format(abs($diff), 2, '.', '') . ' ETB');
+        }
 
         // Log transaction
-        $txType = ($amount >= 0) ? 'bonus' : 'refund';
+        $txType = ($diff >= 0) ? 'bonus' : 'refund';
         $stmt = $pdo->prepare("
             INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, description, bot_id, created_at)
-            VALUES (:tg_id, :type, :amount, :balance_after, 'admin', 'Admin balance adjustment', :bot_id, NOW())
+            VALUES (:tg_id, :type, :amount, :balance_after, 'admin', :desc, :bot_id, NOW())
         ");
-        $stmt->execute(['tg_id' => $tgId, 'type' => $txType, 'amount' => $amount, 'balance_after' => $newBalance, 'bot_id' => $botIdHeader]);
+        $stmt->execute(['tg_id' => $tgId, 'type' => $txType, 'amount' => $diff, 'balance_after' => $newBal, 'desc' => $desc, 'bot_id' => $botIdHeader]);
 
         $pdo->commit();
 
-        echo json_encode(['success' => true, 'newBalance' => $newBalance]);
+        echo json_encode(['success' => true, 'newBalance' => $newBal]);
     } catch (Exception $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         http_response_code(500);
@@ -563,6 +583,117 @@ if ($route === '/admin/deposits' && $method === 'GET') {
     } catch (Exception $e) {
         http_response_code(500);
         echo json_encode(['error' => 'Failed to load deposits', 'details' => $e->getMessage()]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/deposits/status (POST) ────────────────────────
+if ($route === '/admin/deposits/status' && $method === 'POST') {
+    try {
+        $depositId = isset($requestData['deposit_id']) ? (int)$requestData['deposit_id'] : null;
+        $status = isset($requestData['status']) ? trim($requestData['status']) : null;
+        $updateBalance = !empty($requestData['update_balance']);
+
+        if (!$depositId || !$status) {
+            http_response_code(400);
+            echo json_encode(['error' => 'deposit_id and status are required']);
+            exit;
+        }
+
+        $validStatuses = ['completed', 'success', 'pending', 'failed', 'expired', 'cancelled'];
+        if (!in_array($status, $validStatuses, true)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid status']);
+            exit;
+        }
+
+        $pdo->beginTransaction();
+
+        $stmt = $pdo->prepare('SELECT * FROM deposits WHERE id = :id AND bot_id = :bot_id FOR UPDATE');
+        $stmt->execute(['id' => $depositId, 'bot_id' => $botIdHeader]);
+        $deposit = $stmt->fetch();
+
+        if (!$deposit) {
+            $pdo->rollBack();
+            http_response_code(404);
+            echo json_encode(['error' => 'Deposit not found']);
+            exit;
+        }
+
+        $oldStatus = $deposit['status'];
+        $depositAmount = (float)$deposit['amount'];
+        $userId = (string)$deposit['user_id'];
+        $isNewSuccess = ($status === 'completed' || $status === 'success');
+        $isOldSuccess = ($oldStatus === 'completed' || $oldStatus === 'success');
+
+        if ($isNewSuccess && empty($deposit['completed_at'])) {
+            $stmt = $pdo->prepare('UPDATE deposits SET status = :status, completed_at = NOW() WHERE id = :id AND bot_id = :bot_id');
+            $stmt->execute(['status' => $status, 'id' => $depositId, 'bot_id' => $botIdHeader]);
+        } else {
+            $stmt = $pdo->prepare('UPDATE deposits SET status = :status WHERE id = :id AND bot_id = :bot_id');
+            $stmt->execute(['status' => $status, 'id' => $depositId, 'bot_id' => $botIdHeader]);
+        }
+
+        $newBalance = null;
+        if ($updateBalance) {
+            if ($isNewSuccess && !$isOldSuccess) {
+                $stmt = $pdo->prepare('UPDATE auth SET balance = balance + :amount, last_deposit = NOW() WHERE tg_id = :tg_id AND bot_id = :bot_id');
+                $stmt->execute(['amount' => $depositAmount, 'tg_id' => $userId, 'bot_id' => $botIdHeader]);
+
+                $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id AND bot_id = :bot_id');
+                $stmt->execute(['tg_id' => $userId, 'bot_id' => $botIdHeader]);
+                $u = $stmt->fetch();
+                $newBalance = (float)($u['balance'] ?? 0);
+
+                $stmt = $pdo->prepare("
+                    INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, bot_id, created_at)
+                    VALUES (:user_id, 'deposit', :amount, :balance_after, 'deposit', :ref_id, :desc, :bot_id, NOW())
+                ");
+                $stmt->execute([
+                    'user_id' => $userId,
+                    'amount' => $depositAmount,
+                    'balance_after' => $newBalance,
+                    'ref_id' => $depositId,
+                    'desc' => "Admin approved deposit #{$depositId} ({$status})",
+                    'bot_id' => $botIdHeader
+                ]);
+            } elseif (!$isNewSuccess && $isOldSuccess) {
+                $stmt = $pdo->prepare('UPDATE auth SET balance = GREATEST(0, balance - :amount) WHERE tg_id = :tg_id AND bot_id = :bot_id');
+                $stmt->execute(['amount' => $depositAmount, 'tg_id' => $userId, 'bot_id' => $botIdHeader]);
+
+                $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id AND bot_id = :bot_id');
+                $stmt->execute(['tg_id' => $userId, 'bot_id' => $botIdHeader]);
+                $u = $stmt->fetch();
+                $newBalance = (float)($u['balance'] ?? 0);
+
+                $stmt = $pdo->prepare("
+                    INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, bot_id, created_at)
+                    VALUES (:user_id, 'refund', :amount, :balance_after, 'deposit', :ref_id, :desc, :bot_id, NOW())
+                ");
+                $stmt->execute([
+                    'user_id' => $userId,
+                    'amount' => -$depositAmount,
+                    'balance_after' => $newBalance,
+                    'ref_id' => $depositId,
+                    'desc' => "Admin changed deposit #{$depositId} status from {$oldStatus} to {$status}",
+                    'bot_id' => $botIdHeader
+                ]);
+            }
+        }
+
+        $pdo->commit();
+
+        echo json_encode([
+            'success' => true,
+            'old_status' => $oldStatus,
+            'new_status' => $status,
+            'new_balance' => $newBalance,
+            'message' => "Deposit #{$depositId} status updated to '{$status}'"
+        ]);
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to update deposit status', 'details' => $e->getMessage()]);
     }
     exit;
 }

@@ -122,6 +122,13 @@ router.post('/place', async (req, res) => {
 
             if (orderData.error) {
                 await conn.rollback();
+                const errMsg = String(orderData.error).toLowerCase();
+                if (errMsg.includes('funds') || errMsg.includes('balance') || errMsg.includes('insufficient')) {
+                    return res.json({ 
+                        success: false, 
+                        error: 'Unable to place this order. Please contact the administrator. (Error code: 01122)' 
+                    });
+                }
                 return res.json({ success: false, error: orderData.error });
             }
 

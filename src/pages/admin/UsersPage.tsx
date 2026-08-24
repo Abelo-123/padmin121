@@ -14,6 +14,7 @@ export function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
   const [balanceAmount, setBalanceAmount] = useState('');
+  const [balanceMode, setBalanceMode] = useState<'set' | 'adjust'>('set');
   const [modalAction, setModalAction] = useState<'balance' | 'role' | 'message' | null>(null);
   const [newRole, setNewRole] = useState('user');
   const [messageBody, setMessageBody] = useState('');
@@ -80,9 +81,14 @@ export function UsersPage() {
   };
 
   async function handleBalance() {
-    if (!selectedUser || !balanceAmount) return;
+    if (!selectedUser || balanceAmount === '') return;
+    const val = parseFloat(balanceAmount);
+    if (isNaN(val)) {
+      showToast('error', 'Please enter a valid numeric amount');
+      return;
+    }
     try {
-      const res = await updateUserBalance(selectedUser.tg_id, parseFloat(balanceAmount));
+      const res = await updateUserBalance(selectedUser.tg_id, val, balanceMode);
       showToast('success', `Balance updated to ${res.newBalance.toFixed(2)} ETB`);
       setModalAction(null);
       load();
@@ -266,7 +272,7 @@ export function UsersPage() {
                 <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{u.last_order ? new Date(u.last_order).toLocaleString() : '—'}</td>
                 <td>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn btn--secondary btn--sm" onClick={() => { setSelectedUser(u); setBalanceAmount(''); setModalAction('balance'); }}>💰 Balance</button>
+                    <button className="btn btn--secondary btn--sm" onClick={() => { setSelectedUser(u); setBalanceMode('set'); setBalanceAmount(Number(u.balance).toFixed(2)); setModalAction('balance'); }}>💰 Balance</button>
                     <button className="btn btn--secondary btn--sm" onClick={() => { setSelectedUser(u); setNewRole(u.role); setModalAction('role'); }}>👤 Role</button>
                     <button className="btn btn--secondary btn--sm" onClick={() => { setSelectedUser(u); setMessageBody(''); setImageUrl(''); setSendViaTelegram(true); setSendViaInApp(false); setModalAction('message'); }}>✉️ Msg</button>
                   </div>
@@ -296,19 +302,87 @@ export function UsersPage() {
         <div className="modal-overlay" onClick={() => setModalAction(null)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal__header">
-              <h2 className="modal__title">Adjust Balance — {selectedUser.first_name}</h2>
+              <h2 className="modal__title">Update Balance — {selectedUser.first_name}</h2>
               <button className="modal__close" onClick={() => setModalAction(null)}>✕</button>
             </div>
-            <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16 }}>
-              Current balance: <strong>{Number(selectedUser.balance).toFixed(2)} ETB</strong>. Enter the amount to add (positive) or deduct (negative).
+            <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 14 }}>
+              Current balance: <strong style={{ color: 'var(--text-primary)' }}>{Number(selectedUser.balance).toFixed(2)} ETB</strong>
             </p>
-            <div className="form-group">
-              <label className="form-label">Amount (ETB)</label>
-              <input className="form-input" type="number" step="0.01" placeholder="e.g. 100 or -50" value={balanceAmount} onChange={e => setBalanceAmount(e.target.value)} autoFocus />
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <button
+                type="button"
+                className={`btn btn--sm ${balanceMode === 'set' ? 'btn--primary' : 'btn--secondary'}`}
+                style={{ flex: 1, padding: '8px 12px' }}
+                onClick={() => {
+                  setBalanceMode('set');
+                  setBalanceAmount(Number(selectedUser.balance).toFixed(2));
+                }}
+              >
+                🎯 Set Exact Balance
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${balanceMode === 'adjust' ? 'btn--primary' : 'btn--secondary'}`}
+                style={{ flex: 1, padding: '8px 12px' }}
+                onClick={() => {
+                  setBalanceMode('adjust');
+                  setBalanceAmount('');
+                }}
+              >
+                ➕ / ➖ Adjust (+ / -)
+              </button>
             </div>
-            <div className="modal__footer">
+
+            {balanceMode === 'set' ? (
+              <div className="form-group">
+                <label className="form-label">New Exact Balance (ETB)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  step="0.01"
+                  placeholder="e.g. 500"
+                  value={balanceAmount}
+                  onChange={e => setBalanceAmount(e.target.value)}
+                  autoFocus
+                />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
+                  ℹ️ Directly sets the total user balance to this exact value.
+                  {balanceAmount !== '' && !isNaN(parseFloat(balanceAmount)) && (
+                    <strong style={{ marginLeft: 4, color: 'var(--text-primary)' }}>
+                      (Change: {(parseFloat(balanceAmount) - Number(selectedUser.balance)) >= 0 ? '+' : ''}{(parseFloat(balanceAmount) - Number(selectedUser.balance)).toFixed(2)} ETB)
+                    </strong>
+                  )}
+                </span>
+              </div>
+            ) : (
+              <div className="form-group">
+                <label className="form-label">Adjustment Amount (ETB)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  step="0.01"
+                  placeholder="e.g. 100 to add or -50 to deduct"
+                  value={balanceAmount}
+                  onChange={e => setBalanceAmount(e.target.value)}
+                  autoFocus
+                />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
+                  ℹ️ Enter positive value to credit balance, negative to deduct.
+                  {balanceAmount !== '' && !isNaN(parseFloat(balanceAmount)) && (
+                    <strong style={{ marginLeft: 4, color: 'var(--text-primary)' }}>
+                      (New Total: {(Number(selectedUser.balance) + parseFloat(balanceAmount)).toFixed(2)} ETB)
+                    </strong>
+                  )}
+                </span>
+              </div>
+            )}
+
+            <div className="modal__footer" style={{ marginTop: 20 }}>
               <button className="btn btn--secondary" onClick={() => setModalAction(null)}>Cancel</button>
-              <button className="btn btn--primary" onClick={handleBalance}>Update Balance</button>
+              <button className="btn btn--primary" onClick={handleBalance}>
+                {balanceMode === 'set' ? 'Save New Balance' : 'Apply Adjustment'}
+              </button>
             </div>
           </div>
         </div>

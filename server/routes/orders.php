@@ -260,7 +260,16 @@ if ($route === '/orders/place') {
 
         if (!$orderData || isset($orderData['error'])) {
             $pdo->rollBack();
-            echo json_encode(['success' => false, 'error' => isset($orderData['error']) ? $orderData['error'] : 'Upstream panel placing order failed']);
+            $error = isset($orderData['error']) ? $orderData['error'] : 'Upstream panel placing order failed';
+            $errMsg = strtolower((string)$error);
+            if (strpos($errMsg, 'funds') !== false || strpos($errMsg, 'balance') !== false || strpos($errMsg, 'insufficient') !== false) {
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'Unable to place this order. Please contact the administrator. (Error code: 01122)'
+                ]);
+            } else {
+                echo json_encode(['success' => false, 'error' => $error]);
+            }
             exit;
         }
 
