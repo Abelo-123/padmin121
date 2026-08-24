@@ -115,6 +115,20 @@ const app = express();
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             `);
             console.log('[Startup] reseller_withdrawal_requests table checked/created.');
+
+            // Auto-sync top_services_ids across all bot_id rows in settings table
+            try {
+                const [topRows] = await conn.execute(
+                    'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" AND setting_value IS NOT NULL AND setting_value != "" ORDER BY (CASE WHEN bot_id = "" THEN 1 ELSE 2 END) LIMIT 1'
+                );
+                if (topRows.length > 0 && topRows[0].setting_value) {
+                    await conn.execute(
+                        'UPDATE settings SET setting_value = ? WHERE setting_key = "top_services_ids"',
+                        [topRows[0].setting_value]
+                    );
+                    console.log('[Startup] Synced top_services_ids across all setting rows:', topRows[0].setting_value);
+                }
+            } catch (e) {}
         } finally {
             conn.release();
         }

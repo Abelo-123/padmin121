@@ -793,27 +793,24 @@ router.post('/settings', async (req, res) => {
 
         const valStr = value !== undefined && value !== null ? String(value) : '';
 
-        // Upsert for default bot_id = ''
+        // Update all existing rows in settings table for this key so every bot entry is updated
+        await pool.execute(
+            'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
+            [valStr, key]
+        );
+
+        // Ensure default row exists if settings table was empty
         try {
             await pool.execute(
-                'INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, "", ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                [key, valStr, valStr]
+                'INSERT IGNORE INTO settings (setting_key, bot_id, setting_value) VALUES (?, "", ?)',
+                [key, valStr]
             );
         } catch (e) {
-            // Fallback for tables without bot_id column
             await pool.execute(
-                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                [key, valStr, valStr]
+                'INSERT IGNORE INTO settings (setting_key, setting_value) VALUES (?, ?)',
+                [key, valStr]
             );
         }
-
-        // Also update all existing bot-specific rows for this setting key
-        try {
-            await pool.execute(
-                'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
-                [valStr, key]
-            );
-        } catch (e) {}
 
         return res.json({ success: true });
     } catch (err) {
