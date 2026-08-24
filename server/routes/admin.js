@@ -86,12 +86,23 @@ router.get('/dashboard', async (req, res) => {
             ORDER BY o.created_at DESC LIMIT 10
         `);
 
-        const [recentDeposits] = await pool.execute(`
-            SELECT d.*, a.username, a.first_name 
+        const [rawRecentDeposits] = await pool.execute(`
+            SELECT d.*, 
+                   MAX(a.username) as username, 
+                   MAX(a.first_name) as first_name 
             FROM deposits d 
-            LEFT JOIN auth a ON d.user_id = a.tg_id 
-            ORDER BY d.created_at DESC LIMIT 10
+            LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+            WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)
+            GROUP BY d.id 
+            ORDER BY d.created_at DESC, d.id DESC LIMIT 10
         `);
+
+        const recentDeposits = rawRecentDeposits.map(dep => ({
+            ...dep,
+            id: Number(dep.id),
+            amount: parseFloat(dep.amount) || 0,
+            user_id: String(dep.user_id)
+        }));
 
         const formattedRecentOrders = recentOrders.map(o => {
             const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
@@ -330,7 +341,7 @@ router.get('/deposits', async (req, res) => {
         const status = req.query.status || '';
         const offset = (page - 1) * limit;
 
-        let whereClause = 'WHERE 1=1';
+        let whereClause = "WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)";
         let params = [];
 
         if (search) {
@@ -340,24 +351,40 @@ router.get('/deposits', async (req, res) => {
         }
 
         if (status) {
-            whereClause += ' AND d.status = ?';
-            params.push(status);
+            if (status === 'completed' || status === 'success') {
+                whereClause += " AND d.status IN ('completed', 'success')";
+            } else if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
+                whereClause += " AND d.status IN ('failed', 'cancelled', 'canceled', 'expired')";
+            } else {
+                whereClause += ' AND d.status = ?';
+                params.push(status);
+            }
         }
 
         const [[{ total }]] = await pool.execute(
-            `SELECT COUNT(*) as total FROM deposits d LEFT JOIN auth a ON d.user_id = a.tg_id ${whereClause}`, params
+            `SELECT COUNT(DISTINCT d.id) as total FROM deposits d LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) ${whereClause}`, params
         );
 
         const [deposits] = await pool.execute(
-            `SELECT d.*, a.username, a.first_name 
+            `SELECT d.*, 
+                    MAX(a.username) as username, 
+                    MAX(a.first_name) as first_name 
              FROM deposits d 
-             LEFT JOIN auth a ON d.user_id = a.tg_id 
+             LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
              ${whereClause} 
-             ORDER BY d.created_at DESC LIMIT ? OFFSET ?`,
+             GROUP BY d.id 
+             ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`,
             [...params, String(limit), String(offset)]
         );
 
-        return res.json({ deposits, total: Number(total) });
+        const formattedDeposits = deposits.map(dep => ({
+            ...dep,
+            id: Number(dep.id),
+            amount: parseFloat(dep.amount) || 0,
+            user_id: String(dep.user_id)
+        }));
+
+        return res.json({ deposits: formattedDeposits, total: Number(total) });
     } catch (err) {
         console.error('[admin/deposits]', err);
         return res.status(500).json({ error: 'Failed to load deposits' });

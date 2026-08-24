@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Logs
 logs
 *.log
@@ -30,3 +31,9 @@ dist-ssr
 .env.*.local
 
 todos.db
+=======
+.env
+node_modules/
+*.log
+cache/
+>>>>>>> 1f230ec (opopo)
