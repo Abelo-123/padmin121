@@ -1208,8 +1208,10 @@ router.post('/send-telegram', async (req, res) => {
         }
 
         if (target === 'all') {
-            // Broadcast to all users
-            const [users] = await pool.execute('SELECT tg_id, first_name, username FROM auth WHERE tg_id IS NOT NULL');
+            // Broadcast to all unique users (grouped by tg_id to avoid sending duplicates)
+            const [users] = await pool.execute(
+                'SELECT tg_id, MAX(first_name) as first_name, MAX(username) as username FROM auth WHERE tg_id IS NOT NULL AND tg_id != "" GROUP BY tg_id'
+            );
 
             const results = [];
 
@@ -1262,7 +1264,7 @@ router.post('/send-telegram', async (req, res) => {
             const tgRes = await sendTelegram(target, personalizedText, imageUrl);
 
             const [result] = await pool.execute(
-                "INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, 'Open App 🎵', 'https://musical-caramel-cae47e.netlify.app/', NOW())",
+                "INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, 'Open App 🎵', 'https://paxyoo.onrender.com/', NOW())",
                 [message || '', imageUrl || null]
             );
             const broadcastId = result.insertId;
@@ -1283,7 +1285,7 @@ router.post('/send-telegram', async (req, res) => {
 });
 
 // Helper to send broadcast Telegram message
-async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://paxyoo.onrender.com/') {
     const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
     if (!token) {
         throw new Error('BOT_TOKEN is not configured');
@@ -1295,7 +1297,7 @@ async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App
                 {
                     text: btnText || 'Open App 🎵',
                     web_app: {
-                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                        url: btnUrl || 'https://paxyoo.onrender.com/'
                     }
                 }
             ]
@@ -1347,7 +1349,7 @@ async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App
 }
 
 // Helper to edit Telegram message
-async function editTelegramMessage(tgId, messageId, newMessage, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+async function editTelegramMessage(tgId, messageId, newMessage, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://paxyoo.onrender.com/') {
     const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
     if (!token) {
         throw new Error('BOT_TOKEN is not configured');
@@ -1359,7 +1361,7 @@ async function editTelegramMessage(tgId, messageId, newMessage, imageUrl, btnTex
                 {
                     text: btnText || 'Open App 🎵',
                     web_app: {
-                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                        url: btnUrl || 'https://paxyoo.onrender.com/'
                     }
                 }
             ]
@@ -1459,7 +1461,7 @@ router.post('/broadcasts', async (req, res) => {
         }
 
         const bText = btnText || 'Open App 🎵';
-        const bUrl = btnUrl || 'https://musical-caramel-cae47e.netlify.app/';
+        const bUrl = btnUrl || 'https://paxyoo.onrender.com/';
 
         const [result] = await pool.execute(
             'INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, ?, ?, NOW())',
@@ -1467,7 +1469,10 @@ router.post('/broadcasts', async (req, res) => {
         );
         const broadcastId = result.insertId;
 
-        const [users] = await pool.execute('SELECT tg_id, first_name FROM auth WHERE tg_id IS NOT NULL');
+        // Group by tg_id so we send exactly ONE message per unique Telegram user
+        const [users] = await pool.execute(
+            'SELECT tg_id, MAX(first_name) as first_name FROM auth WHERE tg_id IS NOT NULL AND tg_id != "" GROUP BY tg_id'
+        );
 
         let sentCount = 0;
         let failedCount = 0;
@@ -1607,16 +1612,19 @@ router.get('/broadcasts/:id/messages', async (req, res) => {
     try {
         const broadcastId = req.params.id;
         const [rows] = await pool.execute(`
-            SELECT bm.*, a.first_name, a.username 
+            SELECT bm.*, 
+                   MAX(a.first_name) as first_name, 
+                   MAX(a.username) as username 
             FROM broadcast_messages bm
-            LEFT JOIN auth a ON bm.tg_id = a.tg_id
+            LEFT JOIN auth a ON CAST(bm.tg_id AS CHAR) = CAST(a.tg_id AS CHAR)
             WHERE bm.broadcast_id = ?
-            ORDER BY bm.created_at ASC
+            GROUP BY bm.id
+            ORDER BY bm.created_at ASC, bm.id ASC
         `, [broadcastId]);
         return res.json(rows);
     } catch (err) {
         console.error('[admin/broadcasts/:id/messages GET]', err);
-        return res.status(500).json({ error: 'Failed to load broadcast messages' });
+        return res.status(500).json({ error: 'Failed to load broadcast messages: ' + err.message });
     }
 });
 
