@@ -1210,7 +1210,7 @@ router.post('/send-telegram', async (req, res) => {
         if (target === 'all') {
             // Broadcast to all unique users (grouped by tg_id to avoid sending duplicates)
             const [users] = await pool.execute(
-                'SELECT tg_id, MAX(first_name) as first_name, MAX(username) as username FROM auth WHERE tg_id IS NOT NULL AND tg_id != "" GROUP BY tg_id'
+                `SELECT tg_id, MAX(first_name) as first_name, MAX(username) as username FROM auth WHERE tg_id IS NOT NULL AND tg_id != '' GROUP BY tg_id`
             );
 
             const results = [];
@@ -1471,7 +1471,7 @@ router.post('/broadcasts', async (req, res) => {
 
         // Group by tg_id so we send exactly ONE message per unique Telegram user
         const [users] = await pool.execute(
-            'SELECT tg_id, MAX(first_name) as first_name FROM auth WHERE tg_id IS NOT NULL AND tg_id != "" GROUP BY tg_id'
+            `SELECT tg_id, MAX(first_name) as first_name FROM auth WHERE tg_id IS NOT NULL AND tg_id != '' GROUP BY tg_id`
         );
 
         let sentCount = 0;
