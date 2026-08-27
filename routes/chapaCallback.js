@@ -57,7 +57,8 @@ async function handleCallback(req, res) {
 
         const chapaStatus = (result.data?.status ?? '').toLowerCase();
 
-        if (result.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
+        // SECURITY: Use paymentConfirmed (checks data.status) NOT result.success (checks HTTP status).
+        if (result.paymentConfirmed) {
             const verifiedAmount = parseFloat(result.data?.amount) || deposit.amount;
             const chapaRef = result.data?.reference || '';
             const responseJson = JSON.stringify(result.raw);
