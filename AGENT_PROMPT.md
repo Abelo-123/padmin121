@@ -84,6 +84,12 @@ npm run build     # Build for production
 npm run deploy    # Deploy to GitHub Pages
 ```
 
+## RENDER DEPLOYMENT & BRANCH MANAGEMENT
+
+- **Tracked Branch**: Verify branch tracked by Render (see `DYNAMIC_ENV_DB_OVERVIEW.txt` or Render API `GET /v1/services/{serviceId}`).
+- **Branch Sync**: If Render tracks `master`, push to both `main` and `master` (`git push origin main:master --force`).
+- **Deploy Verification**: Verify deploy status (`live`) and check live URL health (`/api/health`).
+
 ## VERIFICATION CHECKLIST
 
 Before saying "done":
@@ -92,6 +98,7 @@ Before saying "done":
 - [ ] Feature works as requested
 - [ ] Handles loading, empty, error states
 - [ ] Existing features still work
+- [ ] Render deploy status verified as `live` on tracked branch (`master`/`main`)
 
 ---
 

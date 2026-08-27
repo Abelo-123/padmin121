@@ -8,6 +8,7 @@
  * Optionally filters by platform keyword if ?platform= is provided.
  */
 import { Router } from 'express';
+import { fetchGodOfPanelServices } from '../lib/godofpanel.js';
 
 const router = Router();
 
