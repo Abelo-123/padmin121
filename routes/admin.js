@@ -282,12 +282,23 @@ router.get('/deposits', async (req, res) => {
 router.get('/settings', async (req, res) => {
     try {
         const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
+
+        // First try to get settings scoped to this bot
         const [rows] = await pool.execute(
-            'SELECT setting_key, setting_value FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
-            [botId, botId]
+            'SELECT setting_key, setting_value FROM settings WHERE bot_id = ?',
+            [botId]
         );
+
+        let settingsRows = rows;
+
+        // If no rows found for this bot, fallback to any rows in the table
+        if (rows.length === 0) {
+            const [fallbackRows] = await pool.execute('SELECT setting_key, setting_value FROM settings LIMIT 50');
+            settingsRows = fallbackRows;
+        }
+
         const settings = {};
-        rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
+        settingsRows.forEach(r => { settings[r.setting_key] = r.setting_value; });
 
         return res.json({
             rate_multiplier: settings.rate_multiplier || '55',
@@ -300,8 +311,8 @@ router.get('/settings', async (req, res) => {
             top_services_ids: settings.top_services_ids || '',
         });
     } catch (err) {
-        console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to load settings' });
+        console.error('[admin/settings GET]', err);
+        return res.status(500).json({ error: 'Failed to load settings', details: err.message });
     }
 });
 
