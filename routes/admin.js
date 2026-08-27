@@ -1517,7 +1517,7 @@ router.post('/broadcasts', async (req, res) => {
         });
     } catch (err) {
         console.error('[admin/broadcasts POST]', err);
-        return res.status(500).json({ error: 'Failed to create broadcast' });
+        return res.status(500).json({ error: 'Failed to create broadcast: ' + err.message });
     }
 });
 
