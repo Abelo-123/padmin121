@@ -823,16 +823,30 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
+        const valStr = value !== undefined && value !== null ? String(value) : '';
+
+        // Update existing rows for this setting_key across bot_ids
+        const [updateRes] = await pool.execute(
+            'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
+            [valStr, key]
         );
+
+        // If no existing row was updated, insert rows for default bot_id ('') and '8958935808'
+        if (updateRes.affectedRows === 0) {
+            await pool.execute(
+                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [key, valStr, valStr]
+            );
+            await pool.execute(
+                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, '8958935808', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [key, valStr, valStr]
+            );
+        }
 
         return res.json({ success: true });
     } catch (err) {
-        console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to update setting' });
+        console.error('[admin/settings POST]', err);
+        return res.status(500).json({ error: 'Failed to update setting: ' + err.message });
     }
 });
 
