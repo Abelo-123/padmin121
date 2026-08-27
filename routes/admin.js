@@ -1474,47 +1474,46 @@ router.post('/broadcasts', async (req, res) => {
             `SELECT tg_id, MAX(first_name) as first_name FROM auth WHERE tg_id IS NOT NULL AND tg_id != '' GROUP BY tg_id`
         );
 
-        let sentCount = 0;
-        let failedCount = 0;
-
-        for (const user of users) {
-            let personalizedText = message || '';
-            const firstName = user.first_name || 'User';
-            personalizedText = personalizedText
-                .replace(/{name}/gi, firstName)
-                .replace(/{first_name}/gi, firstName);
-
-            try {
-                const tgRes = await sendBroadcastMessage(user.tg_id, personalizedText, imageUrl, bText, bUrl);
-                if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
-                    const msgId = tgRes.result.message_id;
-                    await pool.execute(
-                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
-                        [broadcastId, user.tg_id, msgId, 'sent', null]
-                    );
-                    sentCount++;
-                } else {
-                    await pool.execute(
-                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
-                        [broadcastId, user.tg_id, 0, 'failed', 'Invalid Telegram response']
-                    );
-                    failedCount++;
-                }
-            } catch (err) {
-                await pool.execute(
-                    'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
-                    [broadcastId, user.tg_id, 0, 'failed', err.message]
-                );
-                failedCount++;
-            }
-        }
-
-        return res.json({
+        // Return instant HTTP 200 response to admin panel (avoids gateway timeout)
+        res.json({
             success: true,
             broadcast_id: broadcastId,
-            sent_count: sentCount,
-            failed_count: failedCount
+            total_target_users: users.length,
+            message: 'Broadcast initiated successfully'
         });
+
+        // Background asynchronous sender loop
+        (async () => {
+            for (const user of users) {
+                let personalizedText = message || '';
+                const firstName = user.first_name || 'User';
+                personalizedText = personalizedText
+                    .replace(/{name}/gi, firstName)
+                    .replace(/{first_name}/gi, firstName);
+
+                try {
+                    const tgRes = await sendBroadcastMessage(user.tg_id, personalizedText, imageUrl, bText, bUrl);
+                    if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
+                        const msgId = tgRes.result.message_id;
+                        await pool.execute(
+                            'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                            [broadcastId, user.tg_id, msgId, 'sent', null]
+                        );
+                    } else {
+                        await pool.execute(
+                            'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                            [broadcastId, user.tg_id, 0, 'failed', 'Invalid Telegram response']
+                        );
+                    }
+                } catch (err) {
+                    await pool.execute(
+                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                        [broadcastId, user.tg_id, 0, 'failed', err.message]
+                    );
+                }
+            }
+        })().catch(err => console.error('[broadcast background task error]', err));
+
     } catch (err) {
         console.error('[admin/broadcasts POST]', err);
         return res.status(500).json({ error: 'Failed to create broadcast: ' + err.message });
