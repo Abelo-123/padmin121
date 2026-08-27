@@ -34,16 +34,13 @@ router.get('/', async (req, res) => {
         let topServiceIds = [];
         if (reqCategory === 'Top Services') {
             const [topServicesRow] = await pool.execute(
-                'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" ORDER BY (CASE WHEN setting_value IS NOT NULL AND setting_value != "" THEN 1 ELSE 2 END) LIMIT 1'
+                'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
             );
             if (topServicesRow.length > 0 && topServicesRow[0].setting_value) {
                 topServiceIds = topServicesRow[0].setting_value
                     .split(',')
                     .map(s => parseInt(s.trim(), 10))
                     .filter(n => !isNaN(n));
-            }
-            if (topServiceIds.length === 0 && reqIds && reqIds.length > 0) {
-                topServiceIds = reqIds;
             }
         }
 

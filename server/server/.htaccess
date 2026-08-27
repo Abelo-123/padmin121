@@ -1,7 +1,14 @@
+<<<<<<< HEAD
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /mini-app/
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /mini-app/index.html [L]
+</IfModule>
+=======
 RewriteEngine On
-
-# Pass Authorization Header to PHP
-RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
 # Avoid rewriting real files or directories
 RewriteCond %{REQUEST_FILENAME} !-f
@@ -9,3 +16,4 @@ RewriteCond %{REQUEST_FILENAME} !-d
 
 # Map route relative to server directory
 RewriteRule ^(.*)$ index.php?route=/$1 [QSA,L]
+>>>>>>> 1f230ec (opopo)

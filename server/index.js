@@ -61,8 +61,7 @@ const app = express();
 // cPanel/Passenger priority: Always use process.env.PORT if provided.
 // On cPanel, this is usually a path to a socket, not a number.
 // Use 3002 in development, 3001 in production
-const isProduction = process.env.NODE_ENV === 'production';
-const PORT = process.env.PORT || (isProduction ? 3001 : 3002);
+const PORT = process.env.PORT || 3002;
 
 // Middleware
 app.use(cors());

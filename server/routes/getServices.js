@@ -60,8 +60,15 @@ router.get('/', async (req, res) => {
             return res.json(result);
         }
 
-        // 1. Fetch raw services from GodOfPanel
-        const response = await fetch(`https://godofpanel.com/api/v2?key=${apiKey}&action=services`);
+        // 1. Fetch raw services from GodOfPanel (with 15s timeout)
+        const controller = new AbortController();
+        const fetchTimeout = setTimeout(() => controller.abort(), 15000);
+        let response;
+        try {
+            response = await fetch(`https://godofpanel.com/api/v2?key=${apiKey}&action=services`, { signal: controller.signal });
+        } finally {
+            clearTimeout(fetchTimeout);
+        }
         if (!response.ok) {
             throw new Error(`GodOfPanel returned ${response.status}`);
         }

@@ -63,8 +63,16 @@ function chapaVerifyPayment($txRef) {
     ], null, 20);
     
     $decoded = json_decode($res['body'], true);
+    $dataStatus = isset($decoded['data']['status']) ? strtolower($decoded['data']['status']) : '';
+    
+    $isSuccess = ($res['code'] === 200) && (
+        $dataStatus === 'success' || 
+        $dataStatus === 'paid' || 
+        $dataStatus === 'completed'
+    );
+    
     return [
-        'success'  => $res['code'] === 200 && isset($decoded['status']) && $decoded['status'] === 'success',
+        'success'  => $isSuccess,
         'code'     => $res['code'],
         'data'     => isset($decoded['data']) ? $decoded['data'] : [],
         'message'  => isset($decoded['message']) ? $decoded['message'] : 'Unknown error',

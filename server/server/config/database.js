@@ -9,9 +9,9 @@ console.log('[admin-db] DB_USER:', process.env.DB_USER);
 console.log('[admin-db] DB_PASS:', process.env.DB_PASS ? '***' : '(empty)');
 console.log('[admin-db] DB_NAME:', process.env.DB_NAME);
 
-// When ruhinning ON the cPanel server, host is always localhost unless DB_HOST is configured
+// When running ON the cPanel server, host is always localhost unless DB_HOST is configured
 const pool = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost',
+    host: process.env.DB_HOST || 'localhost', 
     user: process.env.DB_USER,
     password: process.env.DB_PASS,
     database: process.env.DB_NAME,
@@ -33,7 +33,6 @@ pool.getConnection()
                 CREATE TABLE chat_messages (
                     id INT AUTO_INCREMENT PRIMARY KEY,
                     user_id VARCHAR(50) NOT NULL,
-                    bot_id VARCHAR(50) DEFAULT NULL,
                     message TEXT NOT NULL,
                     is_admin TINYINT(1) DEFAULT 0,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP

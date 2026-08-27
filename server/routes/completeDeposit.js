@@ -18,6 +18,8 @@
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
+import Chapa from '../lib/chapa.js';
+import { getTelegramUserId } from '../lib/auth.js';
 import { notifyDeposit } from '../lib/notify.js';
 
 const router = Router();
@@ -44,31 +46,20 @@ router.post('/', async (req, res) => {
         // ─── Begin transaction ───────────────────────────────
         await conn.beginTransaction();
 
-        // Lock the deposit row
+        // ─── Lock the deposit row (must belong to the authenticated user) ──
+        // SECURITY: We do NOT create deposits on-the-fly here.
+        // If the deposit is not in our DB, it was never initialized by our server.
+        // Reject fabricated tx_refs immediately.
         const [deposits] = await conn.execute(
-            'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
-            [txRef]
+            'SELECT * FROM deposits WHERE tx_ref = ? AND user_id = ? FOR UPDATE',
+            [txRef, tgId]
         );
         let deposit = deposits[0];
 
-        // If deposit doesn't exist in DB, create it
         if (!deposit) {
-            if (amount > 0) {
-                await conn.execute(
-                    "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
-                    [tgId, amount, txRef]
-                );
-
-                const [newDeposits] = await conn.execute(
-                    'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
-                    [txRef]
-                );
-                deposit = newDeposits[0];
-            } else {
-                await conn.rollback();
-                conn.release();
-                return res.json({ success: false, error: 'Deposit not found' });
-            }
+            await conn.rollback();
+            conn.release();
+            return res.json({ success: false, error: 'Deposit not found or does not belong to this user' });
         }
 
         // Already completed — prevent double-crediting
@@ -93,9 +84,10 @@ router.post('/', async (req, res) => {
         const chapa = new Chapa();
         const verifyResult = await chapa.verify(txRef);
 
-        const chapaStatus = (verifyResult.data?.status ?? '').toLowerCase();
-
-        if (verifyResult.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
+        // SECURITY: Use paymentConfirmed (checks data.status) NOT verifyResult.success (checks HTTP status).
+        // verifyResult.success is true even for unpaid/abandoned transactions.
+        // paymentConfirmed is only true when Chapa's data.status === 'success' | 'paid'.
+        if (verifyResult.paymentConfirmed) {
             // Use Chapa's VERIFIED amount (security: never trust frontend amount)
             const verifiedAmount = parseFloat(verifyResult.data?.amount) || deposit.amount;
             const verifiedChapaRef = verifyResult.data?.reference || chapaRef || '';

@@ -22,14 +22,10 @@ router.get('/dashboard', async (req, res) => {
         const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
 
         const [recentOrders] = await pool.execute(`
-            SELECT o.*, 
-                   MAX(a.username) as username, 
-                   MAX(a.first_name) as first_name 
+            SELECT o.*, a.username, a.first_name 
             FROM orders o 
-            LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-            WHERE (o.bot_id LIKE '%8958935808%' OR o.bot_id = '' OR o.bot_id IS NULL)
-            GROUP BY o.id 
-            ORDER BY o.created_at DESC, o.id DESC LIMIT 10
+            LEFT JOIN auth a ON o.user_id = a.tg_id 
+            ORDER BY o.created_at DESC LIMIT 10
         `);
 
         const [rawRecentDeposits] = await pool.execute(`
@@ -189,7 +185,7 @@ router.get('/orders', async (req, res) => {
         const status = req.query.status || '';
         const offset = (page - 1) * limit;
 
-        let whereClause = "WHERE (o.bot_id LIKE '%8958935808%' OR o.bot_id = '' OR o.bot_id IS NULL)";
+        let whereClause = 'WHERE 1=1';
         let params = [];
 
         if (search) {
@@ -219,17 +215,7 @@ router.get('/orders', async (req, res) => {
             [...params, String(limit), String(offset)]
         );
 
-        const formattedOrders = orders.map(ord => ({
-            ...ord,
-            id: Number(ord.id),
-            quantity: Number(ord.quantity),
-            service_id: Number(ord.service_id),
-            user_id: String(ord.user_id),
-            charge: parseFloat(ord.charge) || 0,
-            cost: parseFloat(ord.cost) || 0
-        }));
-
-        return res.json({ orders: formattedOrders, total: Number(total) });
+        return res.json({ orders, total: Number(total) });
     } catch (err) {
         console.error('[admin/orders]', err);
         return res.status(500).json({ error: 'Failed to load orders' });
@@ -298,12 +284,17 @@ router.get('/deposits', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/settings', async (req, res) => {
     try {
-        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
+        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
+        const [rows] = await pool.execute(
+            'SELECT setting_key, setting_value FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
+            [botId, botId]
+        );
         const settings = {};
         rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
 
         return res.json({
             rate_multiplier: settings.rate_multiplier || '55',
+            min_rate_multiplier: settings.min_rate_multiplier || '55',
             discount_percent: settings.discount_percent || '0',
             holiday_name: settings.holiday_name || '',
             maintenance_mode: settings.maintenance_mode || '0',
@@ -322,16 +313,18 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
+        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
+
+        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE with bot_id
         await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
+            'INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [key, botId, value, value]
         );
 
         return res.json({ success: true });
     } catch (err) {
         console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to update setting' });
+        return res.status(500).json({ error: 'Failed to update setting', details: err.message });
     }
 });
 

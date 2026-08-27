@@ -80,8 +80,14 @@ class Chapa {
             const httpCode = res.status;
             const decoded = await res.json().catch(() => null);
 
+            // `success`          → the Chapa API call itself succeeded (HTTP 200 + outer status:"success")
+            // `paymentConfirmed` → the PAYMENT was actually completed by the user
+            //   Chapa returns data.status = "success" | "paid" only after the user completes payment.
+            //   For abandoned / pending transactions data.status = "pending" even though success = true.
+            const paymentStatus = (decoded?.data?.status ?? '').toLowerCase();
             return {
                 success: httpCode === 200 && (decoded?.status ?? '') === 'success',
+                paymentConfirmed: httpCode === 200 && (paymentStatus === 'success' || paymentStatus === 'paid'),
                 httpCode,
                 data: decoded?.data ?? {},
                 message: decoded?.message ?? 'Unknown error',
