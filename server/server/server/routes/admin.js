@@ -1,0 +1,1683 @@
+/**
+ * Admin Routes — Paxyo Admin Panel Backend
+ *
+ * Provides JWT-like token auth and CRUD endpoints for:
+ * - Dashboard statistics
+ * - Usder management (list, balance, role)
+ * - Order history (all users)
+ * - Deposit history (all users)
+ * - Settings management
+ */
+import { Router } from 'express';
+import pool from '../config/database.js';
+
+const router = Router();
+
+function getJoadminApiKey() {
+    return (process.env.JOADMIN_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf').trim();
+}
+
+// Middleware to check admin password auth
+router.use((req, res, next) => {
+    // Public: login, reseller min-multiplier, inbound withdrawal requests, and diagnostic route
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
+        return next();
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const adminPass = process.env.ADMIN_PASSWORD || 'paxyo2026';
+
+    let providedPass = '';
+    const match = authHeader.match(/Bearer\s+(.*)$/i);
+    if (match) {
+        providedPass = match[1];
+        if (providedPass.includes(':')) {
+            const parts = providedPass.split(':');
+            if (parts.length >= 4) {
+                // Format: username:password:botToken:botId
+                providedPass = parts[1];
+            } else if (parts.length === 2) {
+                // Format: username:password
+                providedPass = parts[1];
+            }
+        }
+    }
+
+    if (!providedPass || providedPass !== adminPass) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    next();
+});
+
+// Diagnostic endpoint
+router.get('/test-requests', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT * FROM reseller_withdrawal_requests ORDER BY id DESC');
+        return res.json({ success: true, count: rows.length, data: rows });
+    } catch (e) {
+        return res.json({ success: false, error: e.message });
+    }
+});
+
+// Login endpoint
+router.post('/login', (req, res) => {
+    const { password } = req.body;
+    const adminPass = process.env.ADMIN_PASSWORD || 'paxyo2026';
+    if (password === adminPass) {
+        return res.json({ success: true, token: adminPass });
+    } else {
+        return res.status(401).json({ success: false, error: 'Invalid password' });
+    }
+});
+
+
+// ─── Dashboard ──────────────────────────────────────────────────
+router.get('/dashboard', async (req, res) => {
+    try {
+        const [[{ totalUsers }]] = await pool.execute('SELECT COUNT(*) as totalUsers FROM auth');
+        const [[{ totalOrders }]] = await pool.execute('SELECT COUNT(*) as totalOrders FROM orders');
+        const [[{ totalDeposits }]] = await pool.execute("SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')");
+        const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
+
+        const [recentOrders] = await pool.execute(`
+            SELECT o.*, 
+                   MAX(a.username) as username, 
+                   MAX(a.first_name) as first_name 
+            FROM orders o 
+            LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+            WHERE (o.bot_id LIKE '%8958935808%' OR o.bot_id = '' OR o.bot_id IS NULL)
+            GROUP BY o.id 
+            ORDER BY o.created_at DESC, o.id DESC LIMIT 10
+        `);
+
+        const [rawRecentDeposits] = await pool.execute(`
+            SELECT d.*, 
+                   MAX(a.username) as username, 
+                   MAX(a.first_name) as first_name 
+            FROM deposits d 
+            LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+            WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)
+            GROUP BY d.id 
+            ORDER BY d.created_at DESC, d.id DESC LIMIT 10
+        `);
+
+        const recentDeposits = rawRecentDeposits.map(dep => ({
+            ...dep,
+            id: Number(dep.id),
+            amount: parseFloat(dep.amount) || 0,
+            user_id: String(dep.user_id)
+        }));
+
+        const formattedRecentOrders = recentOrders.map(o => {
+            const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
+            return {
+                ...o,
+                cost: val,
+                charge: val
+            };
+        });
+
+        return res.json({
+            totalUsers: Number(totalUsers),
+            totalOrders: Number(totalOrders),
+            totalDeposits: Number(totalDeposits),
+            totalRevenue: Number(totalRevenue),
+            recentOrders: formattedRecentOrders,
+            recentDeposits,
+        });
+    } catch (err) {
+        console.error('[admin/dashboard]', err);
+        return res.status(500).json({ error: 'Failed to load dashboard' });
+    }
+});
+
+// ─── Users ──────────────────────────────────────────────────────
+router.get('/users', async (req, res) => {
+    try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 20;
+        const search = req.query.search || '';
+        const sortBy = req.query.sortBy || 'last_login';
+        const sortOrder = req.query.sortOrder || 'desc';
+        const offset = (page - 1) * limit;
+
+        let whereClause = '';
+        let params = [];
+        const conditions = [];
+
+        if (search) {
+            conditions.push('(tg_id LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?)');
+            const s = `%${search}%`;
+            params.push(s, s, s, s);
+        }
+
+        const username = req.query.username || '';
+        if (username) {
+            conditions.push('username LIKE ?');
+            params.push(`%${username}%`);
+        }
+
+        if (conditions.length > 0) {
+            whereClause = 'WHERE ' + conditions.join(' AND ');
+        }
+
+        const validSortColumns = {
+            recent_registration: 'created_at',
+            big_balance: 'balance',
+            total_spent: 'total_spent',
+            recent_active: 'last_login',
+            last_deposit: 'last_deposit',
+            last_order: 'last_order',
+        };
+        const sortColumn = validSortColumns[sortBy] || 'last_login';
+        const orderDir = sortOrder === 'asc' ? 'ASC' : 'DESC';
+
+        const [[{ total }]] = await pool.execute(
+            `SELECT COUNT(*) as total FROM auth ${whereClause}`, params
+        );
+
+        const [users] = await pool.execute(
+            `SELECT * FROM auth ${whereClause} ORDER BY ${sortColumn} ${orderDir} LIMIT ? OFFSET ?`,
+            [...params, String(limit), String(offset)]
+        );
+
+        return res.json({ users, total: Number(total) });
+    } catch (err) {
+        console.error('[admin/users]', err);
+        return res.status(500).json({ error: 'Failed to load users' });
+    }
+});
+
+router.post('/users/balance', async (req, res) => {
+    try {
+        const { tg_id, amount, mode = 'adjust' } = req.body;
+        if (!tg_id || amount === undefined) {
+            return res.status(400).json({ error: 'tg_id and amount are required' });
+        }
+
+        const numAmount = parseFloat(amount);
+        if (isNaN(numAmount)) {
+            return res.status(400).json({ error: 'Invalid amount' });
+        }
+
+        const [[existingUser]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
+        if (!existingUser) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        const currentBal = parseFloat(existingUser.balance) || 0;
+        let newBal = 0;
+        let diff = 0;
+        let desc = 'Admin balance adjustment';
+
+        if (mode === 'set') {
+            newBal = numAmount;
+            diff = newBal - currentBal;
+            desc = `Admin set balance directly to ${newBal.toFixed(2)} ETB`;
+            await pool.execute('UPDATE auth SET balance = ? WHERE tg_id = ?', [newBal, tg_id]);
+        } else {
+            diff = numAmount;
+            await pool.execute('UPDATE auth SET balance = balance + ? WHERE tg_id = ?', [diff, tg_id]);
+            const [[updatedUser]] = await pool.execute('SELECT balance FROM auth WHERE tg_id = ?', [tg_id]);
+            newBal = parseFloat(updatedUser.balance) || 0;
+            desc = diff >= 0 ? `Admin added ${diff.toFixed(2)} ETB` : `Admin deducted ${Math.abs(diff).toFixed(2)} ETB`;
+        }
+
+        // Log the transaction
+        const txType = diff >= 0 ? 'bonus' : 'refund';
+        await pool.execute(
+            `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, description, created_at)
+             VALUES (?, ?, ?, ?, 'admin', ?, NOW())`,
+            [tg_id, txType, diff, newBal, desc]
+        );
+
+        return res.json({ success: true, newBalance: newBal });
+    } catch (err) {
+        console.error('[admin/users/balance]', err);
+        return res.status(500).json({ error: 'Failed to update balance' });
+    }
+});
+
+router.post('/users/role', async (req, res) => {
+    try {
+        const { tg_id, role } = req.body;
+        if (!tg_id || !role) {
+            return res.status(400).json({ error: 'tg_id and role are required' });
+        }
+
+        await pool.execute('UPDATE auth SET role = ? WHERE tg_id = ?', [role, tg_id]);
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/users/role]', err);
+        return res.status(500).json({ error: 'Failed to update role' });
+    }
+});
+
+// ─── Alerts / Messaging ─────────────────────────────────────────
+router.post('/alerts', async (req, res) => {
+    try {
+        const { target, title, message, type = 'info' } = req.body;
+
+        if (!title || !message || !target) {
+            return res.status(400).json({ error: 'target, title, and message are required' });
+        }
+
+        if (target === 'all') {
+            // Broadcast to every user
+            await pool.execute(
+                `INSERT INTO alerts (user_id, title, message, type)
+                 SELECT tg_id, ?, ?, ? FROM auth`,
+                [title, message, type]
+            );
+        } else {
+            // Send to a specific user by tg_id
+            await pool.execute(
+                'INSERT INTO alerts (user_id, title, message, type) VALUES (?, ?, ?, ?)',
+                [target, title, message, type]
+            );
+        }
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/alerts]', err);
+        return res.status(500).json({ error: 'Failed to send alert' });
+    }
+});
+
+// ─── Orders ─────────────────────────────────────────────────────
+router.get('/orders', async (req, res) => {
+    try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 20;
+        const search = req.query.search || '';
+        const status = req.query.status || '';
+        const offset = (page - 1) * limit;
+
+        let whereClause = "WHERE (o.bot_id LIKE '%8958935808%' OR o.bot_id = '' OR o.bot_id IS NULL)";
+        let params = [];
+
+        if (search) {
+            whereClause += ' AND (o.user_id LIKE ? OR a.username LIKE ? OR a.first_name LIKE ? OR o.target_link LIKE ?)';
+            const s = `%${search}%`;
+            params.push(s, s, s, s);
+        }
+
+        if (status) {
+            whereClause += ' AND o.status = ?';
+            params.push(status);
+        }
+
+        const [[{ total }]] = await pool.execute(
+            `SELECT COUNT(DISTINCT o.id) as total FROM orders o LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) ${whereClause}`, params
+        );
+
+        const [orders] = await pool.execute(
+            `SELECT o.*, 
+                    MAX(a.username) as username, 
+                    MAX(a.first_name) as first_name 
+             FROM orders o 
+             LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+             ${whereClause} 
+             GROUP BY o.id 
+             ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`,
+            [...params, String(limit), String(offset)]
+        );
+
+        const formattedOrders = orders.map(o => {
+            const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
+            return {
+                ...o,
+                id: Number(o.id),
+                quantity: Number(o.quantity),
+                service_id: Number(o.service_id),
+                user_id: String(o.user_id),
+                cost: val,
+                charge: val
+            };
+        });
+
+        return res.json({ orders: formattedOrders, total: Number(total) });
+    } catch (err) {
+        console.error('[admin/orders]', err);
+        return res.status(500).json({ error: 'Failed to load orders' });
+    }
+});
+
+// ─── Deposits ───────────────────────────────────────────────────
+router.get('/deposits', async (req, res) => {
+    try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 20;
+        const search = req.query.search || '';
+        const status = req.query.status || '';
+        const offset = (page - 1) * limit;
+
+        let whereClause = "WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)";
+        let params = [];
+
+        if (search) {
+            whereClause += ' AND (d.user_id LIKE ? OR a.username LIKE ? OR a.first_name LIKE ? OR d.tx_ref LIKE ?)';
+            const s = `%${search}%`;
+            params.push(s, s, s, s);
+        }
+
+        if (status) {
+            if (status === 'completed' || status === 'success') {
+                whereClause += " AND d.status IN ('completed', 'success')";
+            } else if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
+                whereClause += " AND d.status IN ('failed', 'cancelled', 'canceled', 'expired')";
+            } else {
+                whereClause += ' AND d.status = ?';
+                params.push(status);
+            }
+        }
+
+        const [[{ total }]] = await pool.execute(
+            `SELECT COUNT(DISTINCT d.id) as total FROM deposits d LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) ${whereClause}`, params
+        );
+
+        const [deposits] = await pool.execute(
+            `SELECT d.*, 
+                    MAX(a.username) as username, 
+                    MAX(a.first_name) as first_name 
+             FROM deposits d 
+             LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+             ${whereClause} 
+             GROUP BY d.id 
+             ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`,
+            [...params, String(limit), String(offset)]
+        );
+
+        const formattedDeposits = deposits.map(dep => ({
+            ...dep,
+            id: Number(dep.id),
+            amount: parseFloat(dep.amount) || 0,
+            user_id: String(dep.user_id)
+        }));
+
+        return res.json({ deposits: formattedDeposits, total: Number(total) });
+    } catch (err) {
+        console.error('[admin/deposits]', err);
+        return res.status(500).json({ error: 'Failed to load deposits' });
+    }
+});
+
+router.post('/deposits/status', async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+        const { deposit_id, status, update_balance = false } = req.body;
+        if (!deposit_id || !status) {
+            conn.release();
+            return res.status(400).json({ error: 'deposit_id and status are required' });
+        }
+
+        const validStatuses = ['completed', 'success', 'pending', 'failed', 'expired', 'cancelled'];
+        if (!validStatuses.includes(status)) {
+            conn.release();
+            return res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        }
+
+        await conn.beginTransaction();
+
+        const [rows] = await conn.execute('SELECT * FROM deposits WHERE id = ? FOR UPDATE', [deposit_id]);
+        const deposit = rows[0];
+
+        if (!deposit) {
+            await conn.rollback();
+            conn.release();
+            return res.status(404).json({ error: 'Deposit not found' });
+        }
+
+        const oldStatus = deposit.status;
+        const depositAmount = parseFloat(deposit.amount) || 0;
+        const userId = String(deposit.user_id);
+        const isNewSuccess = status === 'completed' || status === 'success';
+        const isOldSuccess = oldStatus === 'completed' || oldStatus === 'success';
+
+        // Update deposit status and completed_at timestamp
+        if (isNewSuccess && !deposit.completed_at) {
+            await conn.execute(
+                'UPDATE deposits SET status = ?, completed_at = NOW() WHERE id = ?',
+                [status, deposit_id]
+            );
+        } else {
+            await conn.execute(
+                'UPDATE deposits SET status = ? WHERE id = ?',
+                [status, deposit_id]
+            );
+        }
+
+        let newBalance = null;
+
+        if (update_balance) {
+            if (isNewSuccess && !isOldSuccess) {
+                // Transitioning to success: Credit user balance
+                await conn.execute(
+                    'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ?',
+                    [depositAmount, userId]
+                );
+                const [[u]] = await conn.execute('SELECT balance FROM auth WHERE tg_id = ?', [userId]);
+                newBalance = parseFloat(u?.balance || 0);
+
+                await conn.execute(
+                    `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                     VALUES (?, 'deposit', ?, ?, 'deposit', ?, ?, NOW())`,
+                    [userId, depositAmount, newBalance, deposit_id, `Admin approved deposit #${deposit_id} (${status})`]
+                );
+            } else if (!isNewSuccess && isOldSuccess) {
+                // Transitioning from success to non-success: Deduct user balance
+                await conn.execute(
+                    'UPDATE auth SET balance = GREATEST(0, balance - ?) WHERE tg_id = ?',
+                    [depositAmount, userId]
+                );
+                const [[u]] = await conn.execute('SELECT balance FROM auth WHERE tg_id = ?', [userId]);
+                newBalance = parseFloat(u?.balance || 0);
+
+                await conn.execute(
+                    `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                     VALUES (?, 'refund', ?, ?, 'deposit', ?, ?, NOW())`,
+                    [userId, -depositAmount, newBalance, deposit_id, `Admin changed deposit #${deposit_id} status from ${oldStatus} to ${status}`]
+                );
+            }
+        }
+
+        await conn.commit();
+        conn.release();
+
+        return res.json({
+            success: true,
+            old_status: oldStatus,
+            new_status: status,
+            new_balance: newBalance,
+            message: `Deposit #${deposit_id} status updated to '${status}'`
+        });
+    } catch (err) {
+        try { await conn.rollback(); } catch {}
+        conn.release();
+        console.error('[admin/deposits/status]', err);
+        return res.status(500).json({ error: 'Failed to update deposit status: ' + err.message });
+    }
+});
+
+// ─── Settings ───────────────────────────────────────────────────
+router.get('/reseller/min-multiplier', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("rate_multiplier", "min_rate_multiplier")');
+        let rateMult = '55';
+        let minMult = '55';
+        rows.forEach(r => {
+            if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
+            if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
+        });
+        const finalMult = parseFloat(minMult) || parseFloat(rateMult) || 55.0;
+        return res.json({
+            success: true,
+            rate_multiplier: rateMult,
+            min_rate_multiplier: minMult,
+            joadmin_multiplier: finalMult
+        });
+    } catch (err) {
+        console.error('[admin/reseller/min-multiplier]', err);
+        return res.status(500).json({ error: 'Failed to fetch min multiplier' });
+    }
+});
+
+// ─── Reseller Withdrawal Request Management ────────────────────────────
+
+// POST /reseller/withdrawal-request — Called BY primora to register withdrawal request
+// Protected by API key (no admin token needed)
+router.post('/reseller/withdrawal-request', async (req, res) => {
+    try {
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            console.error('[admin/reseller/withdrawal-request] Auth failed. Provided:', providedKey, 'Expected:', apiKey);
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+        }
+
+        const { reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url } = req.body;
+
+        if (!reseller_id || !amount || !bank_name || !account_number) {
+            return res.status(400).json({ error: 'reseller_id, amount, bank_name, account_number are required' });
+        }
+
+        // Deduplication check: return existing ID if already inserted
+        if (local_id) {
+            const [existing] = await pool.execute(
+                'SELECT id FROM reseller_withdrawal_requests WHERE reseller_id = ? AND local_id = ? LIMIT 1',
+                [reseller_id, local_id]
+            );
+            if (existing.length > 0) {
+                return res.json({ success: true, request_id: existing[0].id, duplicate: true });
+            }
+        }
+
+        const [result] = await pool.execute(
+            `INSERT INTO reseller_withdrawal_requests 
+             (reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+            [reseller_id, local_id || null, parseFloat(amount), bank_name, account_number, account_name || '', callback_url || '']
+        );
+
+        console.log(`[reseller/withdrawal-request] Saved request #${result.insertId} from reseller '${reseller_id}' (${amount} ETB)`);
+        return res.json({ success: true, request_id: result.insertId });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-request POST]', err);
+        return res.status(500).json({ error: 'Failed to save withdrawal request: ' + err.message });
+    }
+});
+
+// GET /reseller/withdrawal-requests — List all reseller withdrawal requests with pull-sync
+router.get('/reseller/withdrawal-requests', async (req, res) => {
+    try {
+        // Active Pull-Sync: Query primora's withdrawal history to pull any pending requests missing in joadmin DB
+        try {
+            const primoraUrl = process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com';
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 4000);
+            const pRes = await fetch(`${primoraUrl}/api/admin/reseller/withdrawal-history`, {
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+
+            if (pRes.ok) {
+                const pData = await pRes.json();
+                if (pData.success && Array.isArray(pData.withdrawals)) {
+                    for (const w of pData.withdrawals) {
+                        if (w.status === 'pending' || w.status === 'sent') {
+                            const [existing] = await pool.execute(
+                                'SELECT id FROM reseller_withdrawal_requests WHERE reseller_id = ? AND local_id = ? LIMIT 1',
+                                ['primore', w.id]
+                            );
+                            if (existing.length === 0) {
+                                await pool.execute(
+                                    `INSERT INTO reseller_withdrawal_requests 
+                                     (reseller_id, local_id, amount, bank_name, account_number, account_name, callback_url, status, created_at)
+                                     VALUES ('primore', ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                    [
+                                        w.id,
+                                        parseFloat(w.amount),
+                                        w.bank_name || 'Bank',
+                                        w.account_number || '0000',
+                                        w.account_name || '',
+                                        `${primoraUrl}/api/admin/reseller/withdrawal/confirm`,
+                                        w.status || 'pending',
+                                        w.created_at ? new Date(w.created_at) : new Date()
+                                    ]
+                                );
+                                console.log(`[reseller/withdrawal-requests GET] Auto pull-synced withdrawal #${w.id} (${w.amount} ETB) from Primora`);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (syncErr) {
+            console.error('[reseller/withdrawal-requests GET] Pull-sync notice:', syncErr.message);
+        }
+
+        const [rows] = await pool.execute(
+            'SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC'
+        );
+        return res.json({ success: true, requests: rows });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-requests GET]', err);
+        return res.status(500).json({ error: 'Failed to load withdrawal requests' });
+    }
+});
+
+// POST /reseller/withdrawal-request/mark-sent — Joadmin marks a request as sent
+router.post('/reseller/withdrawal-request/mark-sent', async (req, res) => {
+    try {
+        const { id } = req.body;
+        if (!id) return res.status(400).json({ error: 'id is required' });
+
+        const [rows] = await pool.execute(
+            'SELECT * FROM reseller_withdrawal_requests WHERE id = ?',
+            [id]
+        );
+        const request = rows[0];
+        if (!request) {
+            return res.status(404).json({ error: 'Request not found' });
+        }
+        if (request.status === 'sent') {
+            return res.json({ success: true, message: 'Already marked as sent' });
+        }
+
+        await pool.execute(
+            "UPDATE reseller_withdrawal_requests SET status = 'sent', sent_at = NOW() WHERE id = ?",
+            [id]
+        );
+
+        // Notify primora via callback
+        if (request.callback_url) {
+            try {
+                const apiKey = getJoadminApiKey();
+                const cbRes = await fetch(request.callback_url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-api-key': apiKey,
+                    },
+                    body: JSON.stringify({
+                        local_id: request.local_id,
+                        joadmin_request_id: request.id,
+                        reseller_id: request.reseller_id,
+                        amount: request.amount,
+                    }),
+                });
+                console.log(`[reseller/withdrawal-request/mark-sent] Callback to ${request.callback_url} HTTP ${cbRes.status}`);
+            } catch (e) {
+                console.error('[reseller/withdrawal-request/mark-sent] Callback failed:', e.message);
+            }
+        }
+
+        return res.json({ success: true, message: 'Marked as sent and reseller notified' });
+    } catch (err) {
+        console.error('[admin/reseller/withdrawal-request/mark-sent]', err);
+        return res.status(500).json({ error: 'Failed to mark as sent' });
+    }
+});
+
+// GET /reseller/deposit/public-status — Called by Joadmin to query reseller's total deposits and balance
+router.get('/reseller/deposit/public-status', async (req, res) => {
+    try {
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.query.key || req.headers['x-api-key'] || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+        }
+
+        const botId = (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '').trim();
+
+        // Calculate total deposit
+        const [depRows] = await pool.execute(
+            "SELECT SUM(amount) as total FROM deposits WHERE status = 'success' AND bot_id = ?",
+            [botId]
+        );
+        const totalDeposit = parseFloat(depRows[0]?.total) || 0;
+
+        // Calculate total withdrawn
+        let totalWithdrawn = 0;
+        try {
+            const [withRows] = await pool.execute("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
+            totalWithdrawn = parseFloat(withRows[0]?.total) || 0;
+        } catch (err) {
+            // Ignore if table does not exist
+        }
+
+        const resellerBalance = totalDeposit - totalWithdrawn;
+
+        return res.json({
+            success: true,
+            reseller_balance: resellerBalance,
+            total_deposit: totalDeposit
+        });
+    } catch (err) {
+        console.error('[reseller/deposit/public-status]', err);
+        return res.status(500).json({ error: 'Internal server error: ' + err.message });
+    }
+});
+
+// POST /reseller/withdrawal/confirm — Called by Joadmin callback to confirm withdrawal processed
+router.post('/reseller/withdrawal/confirm', async (req, res) => {
+    try {
+        const apiKey = getJoadminApiKey();
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
+            return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
+        }
+
+        const { local_id, joadmin_request_id } = req.body;
+        if (!local_id) {
+            return res.status(400).json({ error: 'local_id is required' });
+        }
+
+        try {
+            const [result] = await pool.execute(
+                "UPDATE admin_withdrawals SET status = 'sent', joadmin_request_id = ? WHERE id = ?",
+                [joadmin_request_id || null, local_id]
+            );
+            if (result.affectedRows === 0) {
+                return res.status(404).json({ error: 'Withdrawal request not found' });
+            }
+            console.log(`[reseller/withdrawal/confirm] Updated withdrawal request #${local_id} status to 'sent' (Joadmin ID: ${joadmin_request_id})`);
+            return res.json({ success: true, message: 'Withdrawal confirmed' });
+        } catch (err) {
+            if (err.code === 'ER_NO_SUCH_TABLE' || err.errno === 1146) {
+                return res.status(404).json({ error: 'admin_withdrawals table not found' });
+            }
+            throw err;
+        }
+    } catch (err) {
+        console.error('[reseller/withdrawal/confirm]', err);
+        return res.status(500).json({ error: 'Internal server error: ' + err.message });
+    }
+});
+
+// GET /reseller/list-balances — Query each reseller's public-status
+router.get('/reseller/list-balances', async (req, res) => {
+    // Hardcoded list of known resellers (can be extended later)
+    const resellers = [
+        {
+            id: 'primore',
+            name: 'Primora Admin',
+            url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+            apiKey: process.env.PRIMORE_API_KEY || '5874c72077ceb857da2ac6ed48816055'
+        }
+    ];
+
+    const results = [];
+    for (const reseller of resellers) {
+        try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 5000);
+            const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
+                signal: controller.signal
+            });
+            clearTimeout(timeoutId);
+            if (r.ok) {
+                const data = await r.json();
+                results.push({
+                    id: reseller.id,
+                    name: reseller.name,
+                    reseller_balance: data.reseller_balance || 0,
+                    total_deposit: data.total_deposit || 0,
+                    online: true,
+                });
+            } else {
+                results.push({ id: reseller.id, name: reseller.name, online: false, error: `HTTP ${r.status}` });
+            }
+        } catch (e) {
+            results.push({ id: reseller.id, name: reseller.name, online: false, error: e.message });
+        }
+    }
+
+    return res.json({ success: true, resellers: results });
+});
+
+
+router.get('/settings', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
+        const settings = {};
+        rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
+
+        return res.json({
+            rate_multiplier: settings.rate_multiplier || '55',
+            min_rate_multiplier: settings.min_rate_multiplier || settings.rate_multiplier || '55',
+            discount_percent: settings.discount_percent || '0',
+            holiday_name: settings.holiday_name || '',
+            maintenance_mode: settings.maintenance_mode || '0',
+            user_can_order: settings.user_can_order || '1',
+            marquee_text: settings.marquee_text || '',
+            top_services_ids: settings.top_services_ids || '',
+        });
+    } catch (err) {
+        console.error('[admin/settings]', err);
+        return res.status(500).json({ error: 'Failed to load settings' });
+    }
+});
+
+router.post('/settings', async (req, res) => {
+    try {
+        const { key, value } = req.body;
+        if (!key) return res.status(400).json({ error: 'key is required' });
+
+        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
+        await pool.execute(
+            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [key, value, value]
+        );
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/settings]', err);
+        return res.status(500).json({ error: 'Failed to update setting' });
+    }
+});
+
+// ─── Service Custom Pricing ────────────────────────────────────────
+router.get('/services/custom', async (req, res) => {
+    try {
+        const [rows] = await pool.execute('SELECT * FROM service_custom ORDER BY updated_at DESC');
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/services/custom]', err);
+        return res.status(500).json({ error: 'Failed to load custom pricing' });
+    }
+});
+
+router.post('/services/custom', async (req, res) => {
+    try {
+        console.log('[services/custom POST] Received req.body:', JSON.stringify(req.body));
+        const { service_id, custom_rate, profit_margin, is_enabled, custom_description } = req.body;
+        if (!service_id) return res.status(400).json({ error: 'service_id is required' });
+
+        const desc = custom_description !== undefined ? custom_description : null;
+
+        await pool.execute(
+            `INSERT INTO service_custom (service_id, custom_rate, profit_margin, is_enabled, custom_description) 
+             VALUES (?, ?, ?, ?, ?) 
+             ON DUPLICATE KEY UPDATE 
+             custom_rate = COALESCE(?, custom_rate),
+             profit_margin = COALESCE(?, profit_margin),
+             is_enabled = COALESCE(?, is_enabled),
+             custom_description = ?`,
+            [service_id, custom_rate, profit_margin, is_enabled, desc, custom_rate, profit_margin, is_enabled, desc]
+        );
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/services/custom]', err);
+        return res.status(500).json({ error: 'Failed to update custom pricing' });
+    }
+});
+
+router.delete('/services/custom/:serviceId', async (req, res) => {
+    try {
+        const { serviceId } = req.params;
+        await pool.execute('DELETE FROM service_custom WHERE service_id = ?', [serviceId]);
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/services/custom]', err);
+        return res.status(500).json({ error: 'Failed to delete custom pricing' });
+    }
+});
+
+// ─── Service Activity Log ───────────────────────────────────────────
+router.get('/services/activity', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(
+            `SELECT sc.*, a.username, a.first_name 
+             FROM service_custom sc 
+             LEFT JOIN auth a ON sc.updated_by = a.tg_id
+             ORDER BY sc.updated_at DESC LIMIT 20`
+        );
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/services/activity]', err);
+        return res.status(500).json({ error: 'Failed to load activity' });
+    }
+});
+
+// ─── Disabled Services ────────────────────────────────────────────────
+router.get('/services/disabled', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(
+            'SELECT * FROM service_custom WHERE is_enabled = FALSE ORDER BY updated_at DESC'
+        );
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/services/disabled]', err);
+        return res.status(500).json({ error: 'Failed to load disabled services' });
+    }
+});
+
+// ─── Support Chat ────────────────────────────────────────────────
+router.get('/chat/sessions', async (req, res) => {
+    let conn;
+    try {
+        conn = await pool.getConnection();
+        const [sessions] = await conn.execute(`
+            SELECT c.user_id, a.username, a.first_name, MAX(c.created_at) as last_message_at
+            FROM chat_messages c
+            LEFT JOIN auth a ON c.user_id = a.tg_id
+            GROUP BY c.user_id, a.username, a.first_name
+            ORDER BY last_message_at DESC
+        `);
+        return res.json(sessions);
+    } catch (err) {
+        console.error('[admin/chat/sessions] Error:', err.message);
+        return res.status(500).json({ error: err.message });
+    } finally {
+        if (conn) conn.release();
+    }
+});
+
+router.get('/chat/:user_id', async (req, res) => {
+    try {
+        const { user_id } = req.params;
+        const [messages] = await pool.execute(
+            'SELECT * FROM chat_messages WHERE user_id = ? ORDER BY created_at ASC',
+            [user_id]
+        );
+        return res.json(messages);
+    } catch (err) {
+        console.error('[admin/chat/messages]', err);
+        return res.status(500).json({ error: 'Failed to load messages' });
+    }
+});
+
+router.post('/chat/:user_id', async (req, res) => {
+    try {
+        const { user_id } = req.params;
+        const { message } = req.body;
+        if (!message) return res.status(400).json({ error: 'message is required' });
+
+        await pool.execute(
+            'INSERT INTO chat_messages (user_id, message, is_admin, created_at) VALUES (?, ?, 1, NOW())',
+            [user_id, message]
+        );
+
+        await pool.execute(
+            'INSERT INTO alerts (user_id, title, message, type) VALUES (?, ?, ?, ?)',
+            [user_id, 'New Message', 'You have a new message from support', 'chat']
+        );
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/chat/send]', err);
+        return res.status(500).json({ error: 'Failed to send message' });
+    }
+});
+
+// ─── Withdrawals ─────────────────────────────────────────────────
+router.get('/withdrawals', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(`
+            SELECT w.*, 
+                   MAX(a.username) as username, 
+                   MAX(a.first_name) as first_name, 
+                   MAX(a.last_name) as last_name 
+            FROM withdrawals w 
+            LEFT JOIN auth a ON CAST(w.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
+            GROUP BY w.id 
+            ORDER BY w.created_at DESC, w.id DESC
+        `);
+        return res.json({ success: true, withdrawals: rows });
+    } catch (err) {
+        console.error('[admin/withdrawals]', err);
+        return res.status(500).json({ error: 'Failed to load withdrawals' });
+    }
+});
+
+router.post('/withdrawals/approve', async (req, res) => {
+    try {
+        const { id } = req.body;
+        if (!id) {
+            return res.status(400).json({ error: 'Missing withdrawal ID' });
+        }
+
+        const conn = await pool.getConnection();
+        try {
+            await conn.beginTransaction();
+
+            const [withdrawals] = await conn.execute('SELECT * FROM withdrawals WHERE id = ? FOR UPDATE', [id]);
+            const w = withdrawals[0];
+
+            if (!w) {
+                await conn.rollback();
+                conn.release();
+                return res.status(404).json({ error: 'Withdrawal request not found' });
+            }
+
+            if (w.status === 'done') {
+                await conn.rollback();
+                conn.release();
+                return res.status(400).json({ error: 'Withdrawal is already completed' });
+            }
+
+            // Update status to done
+            await conn.execute('UPDATE withdrawals SET status = \'done\' WHERE id = ?', [id]);
+
+            // Notify user
+            await conn.execute(
+                'INSERT INTO alerts (user_id, title, message, type) VALUES (?, ?, ?, \'success\')',
+                [w.user_id, 'Withdrawal Done', `Your withdrawal request of ${parseFloat(w.amount).toFixed(2)} ETB has been marked as DONE and transferred to your bank account!`, 'success']
+            );
+
+            await conn.commit();
+            conn.release();
+
+            return res.json({ success: true });
+        } catch (err) {
+            await conn.rollback();
+            conn.release();
+            throw err;
+        }
+    } catch (err) {
+        console.error('[admin/withdrawals/approve]', err);
+        return res.status(500).json({ error: 'Failed to approve withdrawal' });
+    }
+});
+
+// ─── ROUTE: /admin/finance-stats (GET) ───────────────────────────
+router.get('/finance-stats', async (req, res) => {
+    try {
+        // 1. Revenues (completed deposits)
+        const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
+        const [[{ todayRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as todayRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= CURDATE()");
+        const [[{ weeklyRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as weeklyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)");
+        const [[{ monthlyRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as monthlyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)");
+
+        // Previous week's revenue (for growth %)
+        const [[{ prevWeeklyRevenue }]] = await pool.execute(
+            "SELECT COALESCE(SUM(amount), 0) as prevWeeklyRevenue FROM deposits WHERE status IN ('completed', 'success') AND created_at >= DATE_SUB(NOW(), INTERVAL 14 DAY) AND created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)"
+        );
+
+        // 2. Withdrawals
+        const [[{ totalWithdrawn }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalWithdrawn FROM withdrawals WHERE status = 'done'");
+        const [[{ todayWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as todayWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= CURDATE()");
+        const [[{ weeklyWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as weeklyWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)");
+        const [[{ monthlyWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as monthlyWithdrawals FROM withdrawals WHERE status = 'done' AND created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)");
+        const [[{ pendingWithdrawals }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as pendingWithdrawals FROM withdrawals WHERE status = 'pending'");
+        const [[{ totalWithdrawalsCount }]] = await pool.execute("SELECT COUNT(*) as totalWithdrawalsCount FROM withdrawals");
+        const [[{ totalWithdrawalsSum }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalWithdrawalsSum FROM withdrawals");
+
+        // 3. Wallet / Withdrawable Balance
+        const [[{ withdrawableBalance }]] = await pool.execute("SELECT COALESCE(SUM(balance), 0) as withdrawableBalance FROM auth");
+
+        // 4. Paying Users
+        const [[{ totalPayingUsers }]] = await pool.execute("SELECT COUNT(DISTINCT user_id) as totalPayingUsers FROM deposits WHERE status IN ('completed', 'success')");
+
+        // 5. Provider Costs (estimate based on profit margin / custom rates)
+        const [orders] = await pool.execute(`
+            SELECT o.*, sc.profit_margin, sc.custom_rate 
+            FROM orders o 
+            LEFT JOIN service_custom sc ON o.service_id = sc.service_id
+        `);
+
+        let providerCosts = 0;
+        orders.forEach(o => {
+            const costVal = o.cost !== undefined && o.cost !== null ? o.cost : o.charge;
+            const cost = costVal ? parseFloat(costVal) : 0;
+            if (cost <= 0) return;
+
+            const margin = o.profit_margin ? parseFloat(o.profit_margin) : 0;
+            const customRate = o.custom_rate ? parseFloat(o.custom_rate) : null;
+
+            if (margin > 0) {
+                providerCosts += cost / (1 + margin / 100);
+            } else if (customRate !== null && customRate > 0) {
+                providerCosts += cost * 0.80; // default 20% margin for custom rates
+            } else {
+                providerCosts += cost / 1.15; // default 15% markup
+            }
+        });
+
+        // 6. Growth calculation
+        const thisWeek = parseFloat(weeklyRevenue);
+        const prevWeek = parseFloat(prevWeeklyRevenue);
+        let revenueGrowth = 0;
+        if (prevWeek > 0) {
+            revenueGrowth = ((thisWeek - prevWeek) / prevWeek) * 100;
+        } else if (thisWeek > 0) {
+            revenueGrowth = 100;
+        }
+
+        return res.json({
+            success: true,
+            totalRevenue: parseFloat(totalRevenue),
+            todayRevenue: parseFloat(todayRevenue),
+            weeklyRevenue: parseFloat(weeklyRevenue),
+            monthlyRevenue: parseFloat(monthlyRevenue),
+            totalWithdrawn: parseFloat(totalWithdrawn),
+            todayWithdrawals: parseFloat(todayWithdrawals),
+            weeklyWithdrawals: parseFloat(weeklyWithdrawals),
+            monthlyWithdrawals: parseFloat(monthlyWithdrawals),
+            withdrawableBalance: parseFloat(withdrawableBalance),
+            pendingWithdrawals: parseFloat(pendingWithdrawals),
+            totalWithdrawals: parseFloat(totalWithdrawalsSum),
+            totalWithdrawalsCount: parseInt(totalWithdrawalsCount),
+            totalPayingUsers: parseInt(totalPayingUsers),
+            providerCosts: parseFloat(providerCosts.toFixed(2)),
+            revenueGrowth: parseFloat(revenueGrowth.toFixed(1))
+        });
+    } catch (err) {
+        console.error('[admin/finance-stats]', err);
+        return res.status(500).json({ error: 'Failed to load finance stats' });
+    }
+});
+
+// Helper to send Telegram message
+async function sendTelegram(tgId, message, imageUrl) {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: 'Open App 🎵',
+                    web_app: {
+                        url: 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/sendPhoto`;
+        body = {
+            chat_id: String(tgId),
+            photo: imageUrl,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+        if (message) {
+            body.caption = message;
+        }
+    } else {
+        url = `https://api.telegram.org/bot${token}/sendMessage`;
+        body = {
+            chat_id: String(tgId),
+            text: message || '',
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// ─── Send Telegram Route ──────────────────────────────────────────
+router.post('/send-telegram', async (req, res) => {
+    try {
+        const { target, message, imageUrl } = req.body;
+
+        if (!message && !imageUrl) {
+            return res.status(400).json({ error: 'Either message or imageUrl is required' });
+        }
+
+        if (!target) {
+            return res.status(400).json({ error: 'Target is required' });
+        }
+
+        if (target === 'all') {
+            // Broadcast to all users
+            const [users] = await pool.execute('SELECT tg_id, first_name, username FROM auth WHERE tg_id IS NOT NULL');
+
+            const results = [];
+
+            // Loop through users and send message
+            for (const user of users) {
+                const personalizedText = message || '';
+                const firstName = user.first_name || 'User';
+                const username = user.username ? `@${user.username}` : '';
+                const displayName = `${firstName} ${username}`.trim() || `User ${user.tg_id}`;
+
+                const finalMsg = personalizedText
+                    .replace(/{name}/gi, firstName)
+                    .replace(/{first_name}/gi, firstName);
+
+                try {
+                    await sendTelegram(user.tg_id, finalMsg, imageUrl);
+                    results.push({
+                        tg_id: user.tg_id,
+                        name: displayName,
+                        status: 'success'
+                    });
+                } catch (err) {
+                    console.error(`Failed to send Telegram message to ${user.tg_id}:`, err.message);
+                    results.push({
+                        tg_id: user.tg_id,
+                        name: displayName,
+                        status: 'failed',
+                        error: err.message
+                    });
+                }
+            }
+
+            return res.json({ success: true, results });
+        } else {
+            // Send to a single user
+            // Get user's first name for personalization if target is a tg_id
+            let personalizedText = message || '';
+            try {
+                const [rows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [target]);
+                if (rows.length > 0) {
+                    const firstName = rows[0].first_name || 'User';
+                    personalizedText = personalizedText
+                        .replace(/{name}/gi, firstName)
+                        .replace(/{first_name}/gi, firstName);
+                }
+            } catch (dbErr) {
+                console.error('Failed to fetch user for personalization:', dbErr.message);
+            }
+
+            const tgRes = await sendTelegram(target, personalizedText, imageUrl);
+
+            const [result] = await pool.execute(
+                "INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, 'Open App 🎵', 'https://musical-caramel-cae47e.netlify.app/', NOW())",
+                [message || '', imageUrl || null]
+            );
+            const broadcastId = result.insertId;
+
+            if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
+                await pool.execute(
+                    'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                    [broadcastId, target, tgRes.result.message_id, 'sent', null]
+                );
+            }
+
+            return res.json({ success: true });
+        }
+    } catch (err) {
+        console.error('[admin/send-telegram]', err);
+        return res.status(500).json({ error: err.message || 'Failed to send Telegram message' });
+    }
+});
+
+// Helper to send broadcast Telegram message
+async function sendBroadcastMessage(tgId, message, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: btnText || 'Open App 🎵',
+                    web_app: {
+                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/sendPhoto`;
+        body = {
+            chat_id: String(tgId),
+            photo: imageUrl,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+        if (message) {
+            body.caption = message;
+        }
+    } else {
+        url = `https://api.telegram.org/bot${token}/sendMessage`;
+        body = {
+            chat_id: String(tgId),
+            text: message || '',
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// Helper to edit Telegram message
+async function editTelegramMessage(tgId, messageId, newMessage, imageUrl, btnText = 'Open App 🎵', btnUrl = 'https://musical-caramel-cae47e.netlify.app/') {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const replyMarkup = {
+        inline_keyboard: [
+            [
+                {
+                    text: btnText || 'Open App 🎵',
+                    web_app: {
+                        url: btnUrl || 'https://musical-caramel-cae47e.netlify.app/'
+                    }
+                }
+            ]
+        ]
+    };
+
+    let url;
+    let body;
+    if (imageUrl) {
+        url = `https://api.telegram.org/bot${token}/editMessageCaption`;
+        body = {
+            chat_id: String(tgId),
+            message_id: Number(messageId),
+            caption: newMessage,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    } else {
+        url = `https://api.telegram.org/bot${token}/editMessageText`;
+        body = {
+            chat_id: String(tgId),
+            message_id: Number(messageId),
+            text: newMessage,
+            parse_mode: 'HTML',
+            reply_markup: replyMarkup
+        };
+    }
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Telegram API Error: ${response.status} - ${errText}`);
+    }
+
+    const resJson = await response.json();
+    if (!resJson.ok) {
+        throw new Error(`Telegram API Error: ${resJson.description || 'Unknown error'}`);
+    }
+
+    return resJson;
+}
+
+// Helper to delete Telegram message
+async function deleteTelegramMessage(tgId, messageId) {
+    const token = process.env.BOT_TOKEN || '8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk';
+    if (!token) {
+        throw new Error('BOT_TOKEN is not configured');
+    }
+
+    const url = `https://api.telegram.org/bot${token}/deleteMessage`;
+    const body = {
+        chat_id: String(tgId),
+        message_id: Number(messageId)
+    };
+
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+
+    return await response.json();
+}
+
+// Route to get broadcasts list
+router.get('/broadcasts', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(`
+            SELECT b.*, 
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'sent') as sent_count,
+                   (SELECT COUNT(*) FROM broadcast_messages bm WHERE bm.broadcast_id = b.id AND bm.status = 'failed') as failed_count
+            FROM broadcasts b
+            ORDER BY b.created_at DESC
+        `);
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/broadcasts GET]', err);
+        return res.status(500).json({ error: 'Failed to load broadcasts' });
+    }
+});
+
+// Route to create a broadcast
+router.post('/broadcasts', async (req, res) => {
+    try {
+        const { message, imageUrl, btnText, btnUrl } = req.body;
+        if (!message && !imageUrl) {
+            return res.status(400).json({ error: 'Either message or imageUrl is required' });
+        }
+
+        const bText = btnText || 'Open App 🎵';
+        const bUrl = btnUrl || 'https://musical-caramel-cae47e.netlify.app/';
+
+        const [result] = await pool.execute(
+            'INSERT INTO broadcasts (message, image_url, btn_text, btn_url, created_at) VALUES (?, ?, ?, ?, NOW())',
+            [message || '', imageUrl || null, bText, bUrl]
+        );
+        const broadcastId = result.insertId;
+
+        const [users] = await pool.execute('SELECT tg_id, first_name FROM auth WHERE tg_id IS NOT NULL');
+
+        let sentCount = 0;
+        let failedCount = 0;
+
+        for (const user of users) {
+            let personalizedText = message || '';
+            const firstName = user.first_name || 'User';
+            personalizedText = personalizedText
+                .replace(/{name}/gi, firstName)
+                .replace(/{first_name}/gi, firstName);
+
+            try {
+                const tgRes = await sendBroadcastMessage(user.tg_id, personalizedText, imageUrl, bText, bUrl);
+                if (tgRes && tgRes.ok && tgRes.result && tgRes.result.message_id) {
+                    const msgId = tgRes.result.message_id;
+                    await pool.execute(
+                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                        [broadcastId, user.tg_id, msgId, 'sent', null]
+                    );
+                    sentCount++;
+                } else {
+                    await pool.execute(
+                        'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                        [broadcastId, user.tg_id, 0, 'failed', 'Invalid Telegram response']
+                    );
+                    failedCount++;
+                }
+            } catch (err) {
+                await pool.execute(
+                    'INSERT INTO broadcast_messages (broadcast_id, tg_id, telegram_message_id, status, error_message, created_at) VALUES (?, ?, ?, ?, ?, NOW())',
+                    [broadcastId, user.tg_id, 0, 'failed', err.message]
+                );
+                failedCount++;
+            }
+        }
+
+        return res.json({
+            success: true,
+            broadcast_id: broadcastId,
+            sent_count: sentCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts POST]', err);
+        return res.status(500).json({ error: 'Failed to create broadcast' });
+    }
+});
+
+// Route to edit a broadcast
+router.put('/broadcasts/:id', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+        const { message, imageUrl, btnText, btnUrl } = req.body;
+
+        const bText = btnText || 'Open App 🎵';
+        const bUrl = btnUrl || 'https://musical-caramel-cae47e.netlify.app/';
+
+        await pool.execute(
+            'UPDATE broadcasts SET message = ?, image_url = ?, btn_text = ?, btn_url = ? WHERE id = ?',
+            [message || '', imageUrl || null, bText, bUrl, broadcastId]
+        );
+
+        const [messages] = await pool.execute(
+            "SELECT tg_id, telegram_message_id, custom_message FROM broadcast_messages WHERE broadcast_id = ? AND status = 'sent'",
+            [broadcastId]
+        );
+
+        let updatedCount = 0;
+        let failedCount = 0;
+
+        for (const msg of messages) {
+            try {
+                const [uRows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [msg.tg_id]);
+                const firstName = uRows.length > 0 ? (uRows[0].first_name || 'User') : 'User';
+
+                const textToEdit = msg.custom_message || message || '';
+
+                const personalizedText = textToEdit
+                    .replace(/{name}/gi, firstName)
+                    .replace(/{first_name}/gi, firstName);
+
+                await editTelegramMessage(msg.tg_id, msg.telegram_message_id, personalizedText, imageUrl, bText, bUrl);
+                updatedCount++;
+            } catch (err) {
+                failedCount++;
+            }
+        }
+
+        return res.json({
+            success: true,
+            updated_count: updatedCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts PUT]', err);
+        return res.status(500).json({ error: 'Failed to update broadcast' });
+    }
+});
+
+// Route to delete a broadcast
+router.delete('/broadcasts/:id', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+
+        const [messages] = await pool.execute(
+            "SELECT tg_id, telegram_message_id FROM broadcast_messages WHERE broadcast_id = ? AND status = 'sent'",
+            [broadcastId]
+        );
+
+        let deletedCount = 0;
+        let failedCount = 0;
+
+        for (const msg of messages) {
+            try {
+                await deleteTelegramMessage(msg.tg_id, msg.telegram_message_id);
+                deletedCount++;
+            } catch (err) {
+                failedCount++;
+            }
+        }
+
+        await pool.execute('DELETE FROM broadcasts WHERE id = ?', [broadcastId]);
+
+        return res.json({
+            success: true,
+            deleted_count: deletedCount,
+            failed_count: failedCount
+        });
+    } catch (err) {
+        console.error('[admin/broadcasts DELETE]', err);
+        return res.status(500).json({ error: 'Failed to delete broadcast' });
+    }
+});
+
+// Route to list messages sent for a specific broadcast
+router.get('/broadcasts/:id/messages', async (req, res) => {
+    try {
+        const broadcastId = req.params.id;
+        const [rows] = await pool.execute(`
+            SELECT bm.*, a.first_name, a.username 
+            FROM broadcast_messages bm
+            LEFT JOIN auth a ON bm.tg_id = a.tg_id
+            WHERE bm.broadcast_id = ?
+            ORDER BY bm.created_at ASC
+        `, [broadcastId]);
+        return res.json(rows);
+    } catch (err) {
+        console.error('[admin/broadcasts/:id/messages GET]', err);
+        return res.status(500).json({ error: 'Failed to load broadcast messages' });
+    }
+});
+
+// Route to update a specific sent message
+router.put('/broadcasts/messages/:msg_id', async (req, res) => {
+    try {
+        const msgId = req.params.msg_id;
+        const { message, imageUrl } = req.body;
+
+        const [records] = await pool.execute(`
+            SELECT bm.*, b.btn_text, b.btn_url 
+            FROM broadcast_messages bm
+            JOIN broadcasts b ON bm.broadcast_id = b.id
+            WHERE bm.id = ? AND bm.status = 'sent'
+        `, [msgId]);
+        const msgRecord = records[0];
+
+        if (!msgRecord) {
+            return res.status(404).json({ error: 'Sent message record not found or already failed' });
+        }
+
+        await editTelegramMessage(
+            msgRecord.tg_id,
+            msgRecord.telegram_message_id,
+            message,
+            imageUrl,
+            msgRecord.btn_text,
+            msgRecord.btn_url
+        );
+
+        await pool.execute('UPDATE broadcast_messages SET custom_message = ? WHERE id = ?', [message, msgId]);
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/broadcasts/messages/:msg_id PUT]', err);
+        return res.status(500).json({ error: 'Failed to update user message' });
+    }
+});
+
+// Route to delete a specific sent message
+router.delete('/broadcasts/messages/:msg_id', async (req, res) => {
+    try {
+        const msgId = req.params.msg_id;
+
+        const [records] = await pool.execute(
+            "SELECT tg_id, telegram_message_id FROM broadcast_messages WHERE id = ? AND status = 'sent'",
+            [msgId]
+        );
+        const msgRecord = records[0];
+
+        if (msgRecord) {
+            await deleteTelegramMessage(msgRecord.tg_id, msgRecord.telegram_message_id);
+        }
+
+        await pool.execute('DELETE FROM broadcast_messages WHERE id = ?', [msgId]);
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/broadcasts/messages/:msg_id DELETE]', err);
+        return res.status(500).json({ error: 'Failed to delete user message' });
+    }
+});
+
+export default router;

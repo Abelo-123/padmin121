@@ -281,12 +281,17 @@ router.get('/deposits', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/settings', async (req, res) => {
     try {
-        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
+        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
+        const [rows] = await pool.execute(
+            'SELECT setting_key, setting_value FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
+            [botId, botId]
+        );
         const settings = {};
         rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
 
         return res.json({
             rate_multiplier: settings.rate_multiplier || '55',
+            min_rate_multiplier: settings.min_rate_multiplier || '55',
             discount_percent: settings.discount_percent || '0',
             holiday_name: settings.holiday_name || '',
             maintenance_mode: settings.maintenance_mode || '0',
@@ -305,16 +310,18 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
+        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
+
+        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE with bot_id
         await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
+            'INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [key, botId, value, value]
         );
 
         return res.json({ success: true });
     } catch (err) {
         console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to update setting' });
+        return res.status(500).json({ error: 'Failed to update setting', details: err.message });
     }
 });
 

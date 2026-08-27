@@ -13,7 +13,7 @@
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getBotIdAndUser } from '../lib/auth.js';
+import { getTelegramUserId } from '../lib/auth.js';
 
 const router = Router();
 
@@ -26,8 +26,7 @@ async function handleGetDeposits(req, res) {
         if (limit > 50) limit = 50; // Cap at 50
 
         // Authenticate user
-        const { botId, user: tgUser } = getBotIdAndUser(initData);
-        const tgId = tgUser?.id ? String(tgUser.id) : null;
+        const tgId = getTelegramUserId(initData);
         if (!tgId) {
             return res.status(401).json({ success: false, error: 'User not authenticated' });
         }
@@ -35,10 +34,10 @@ async function handleGetDeposits(req, res) {
         const [deposits] = await pool.execute(
             `SELECT id, amount, tx_ref as reference_id, status, 'Chapa' as method, created_at, completed_at
              FROM deposits
-             WHERE user_id = ? AND bot_id = ?
+             WHERE user_id = ?
              ORDER BY created_at DESC
              LIMIT ?`,
-            [tgId, botId, limit]
+            [tgId, limit]
         );
 
         return res.json(deposits);
