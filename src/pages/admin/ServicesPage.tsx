@@ -2,12 +2,15 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { getAdminServices, setCustomPricing, deleteCustomPricing, getServiceActivity, getDisabledServices, getAdminServiceById, type AdminService, type ServiceActivity } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
+// In-memory module cache to persist 6,900+ services between tab switches
+let globalServicesCache: AdminService[] | null = null;
+
 export function ServicesPage() {
-  const [allServices, setAllServices] = useState<AdminService[]>([]);
+  const [allServices, setAllServices] = useState<AdminService[]>(globalServicesCache || []);
   const [activity, setActivity] = useState<ServiceActivity[]>([]);
   const [disabledServices, setDisabledServices] = useState<ServiceActivity[]>([]);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!globalServicesCache);
   const [syncingServices, setSyncingServices] = useState(false);
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [selectedService, setSelectedService] = useState<AdminService | null>(null);
@@ -19,9 +22,25 @@ export function ServicesPage() {
   const { showToast } = useAdmin();
   const searchedIds = useRef(new Set<number>());
 
+  // O(1) Lookup map for service names
+  const serviceMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (let i = 0; i < allServices.length; i++) {
+      map.set(allServices[i].service, allServices[i].name);
+    }
+    return map;
+  }, [allServices]);
+
+  const getServiceName = useCallback((serviceId: number): string => {
+    return serviceMap.get(serviceId) || `Service #${serviceId}`;
+  }, [serviceMap]);
+
   const loadServices = useCallback(async () => {
     try {
-      setLoading(true);
+      if (!globalServicesCache) {
+        setLoading(true);
+      }
+      
       // 1. Fast load activity and disabled services (~50ms)
       const [activityData, disabledData] = await Promise.all([
         getServiceActivity().catch(() => []),
@@ -31,13 +50,17 @@ export function ServicesPage() {
       setDisabledServices(disabledData);
       setLoading(false); // Unblock UI immediately!
 
-      // 2. Background sync for full 6,900+ services list
+      // 2. Sync full services catalog in background
       setSyncingServices(true);
       const servicesData = await getAdminServices().catch(err => {
         console.error('Failed to load services:', err);
-        return [];
+        return globalServicesCache || [];
       });
-      setAllServices(servicesData);
+      
+      if (servicesData.length > 0) {
+        globalServicesCache = servicesData;
+        setAllServices(servicesData);
+      }
     } catch (err: any) {
       console.error('loadServices error:', err);
     } finally {
@@ -62,7 +85,9 @@ export function ServicesPage() {
             if (Array.isArray(data) && data.length > 0) {
               setAllServices(prev => {
                 if (prev.some(s => s.service === id)) return prev;
-                return [...prev, ...data];
+                const next = [...prev, ...data];
+                globalServicesCache = next;
+                return next;
               });
             }
           } catch (err) {
@@ -77,13 +102,16 @@ export function ServicesPage() {
   }, [search, allServices]);
 
   const filteredServices = useMemo(() => {
-    if (!search.trim()) return [];
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
+    if (!q) {
+      // Return top 30 services by default when search is empty
+      return allServices.slice(0, 30);
+    }
     return allServices.filter(s => 
       s.name.toLowerCase().includes(q) || 
       String(s.service).includes(q) ||
       s.category.toLowerCase().includes(q)
-    ).slice(0, 20);
+    ).slice(0, 30);
   }, [allServices, search]);
 
   function selectService(s: AdminService) {
@@ -142,10 +170,7 @@ export function ServicesPage() {
     }
   }
 
-  function getServiceName(serviceId: number): string {
-    const service = allServices.find(s => s.service === serviceId);
-    return service ? service.name : `Service #${serviceId}`;
-  }
+
 
   return (
     <>

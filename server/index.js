@@ -110,6 +110,21 @@ app.use('/api/categories', getCategoriesRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/test', testNotifyRouter);
 
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Serve static frontend build
+app.use(express.static(path.join(__dirname, '..', 'dist')));
+app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'), (err) => {
+        if (err) next();
+    });
+});
+
 // Start server
 const startServer = (port) => {
     const server = app.listen(port, () => {
