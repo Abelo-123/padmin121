@@ -42,7 +42,6 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
 
   if (res.status === 401) {
     logoutAdmin();
-    window.location.reload();
     throw new Error('Unauthorized');
   }
 
