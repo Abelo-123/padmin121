@@ -529,9 +529,9 @@ router.post('/deposits/status', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
-        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("rate_multiplier", "min_rate_multiplier")');
-        let rateMult = '55';
-        let minMult = '55';
+        const [rows] = await pool.execute("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')");
+        let rateMult = '55.0';
+        let minMult = '55.0';
         rows.forEach(r => {
             if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
             if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
@@ -545,7 +545,7 @@ router.get('/reseller/min-multiplier', async (req, res) => {
         });
     } catch (err) {
         console.error('[admin/reseller/min-multiplier]', err);
-        return res.status(500).json({ error: 'Failed to fetch min multiplier' });
+        return res.status(500).json({ error: 'Failed to fetch min multiplier', details: err.message });
     }
 });
 
