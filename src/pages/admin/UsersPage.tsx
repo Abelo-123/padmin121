@@ -39,7 +39,7 @@ export function UsersPage() {
     }
   }, [page, search, usernameFilter, sortBy, sortOrder]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, []);
 
   // Handle scroll into view & flash animation when the target user is loaded
   useEffect(() => {

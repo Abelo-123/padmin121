@@ -25,7 +25,7 @@ export function WithdrawalsPage() {
     }
   }, [showToast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, []);
 
   const handleApprove = async (id: number) => {
     if (!window.confirm('Are you sure you want to mark this withdrawal request as DONE?')) {

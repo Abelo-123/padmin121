@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { getAdminServices, setCustomPricing, deleteCustomPricing, getServiceActivity, getDisabledServices, getAdminServiceById, type AdminService, type ServiceActivity } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
@@ -8,6 +8,7 @@ export function ServicesPage() {
   const [disabledServices, setDisabledServices] = useState<ServiceActivity[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [syncingServices, setSyncingServices] = useState(false);
   const [searchingId, setSearchingId] = useState<number | null>(null);
   const [selectedService, setSelectedService] = useState<AdminService | null>(null);
   const [customRate, setCustomRate] = useState('');
@@ -16,33 +17,44 @@ export function ServicesPage() {
   const [customDescription, setCustomDescription] = useState('');
   const [saving, setSaving] = useState(false);
   const { showToast } = useAdmin();
+  const searchedIds = useRef(new Set<number>());
 
   const loadServices = useCallback(async () => {
     try {
       setLoading(true);
-      const [servicesData, activityData, disabledData] = await Promise.all([
-        getAdminServices(),
-        getServiceActivity(),
-        getDisabledServices()
+      // 1. Fast load activity and disabled services (~50ms)
+      const [activityData, disabledData] = await Promise.all([
+        getServiceActivity().catch(() => []),
+        getDisabledServices().catch(() => [])
       ]);
-      setAllServices(servicesData);
       setActivity(activityData);
       setDisabledServices(disabledData);
+      setLoading(false); // Unblock UI immediately!
+
+      // 2. Background sync for full 6,900+ services list
+      setSyncingServices(true);
+      const servicesData = await getAdminServices().catch(err => {
+        console.error('Failed to load services:', err);
+        return [];
+      });
+      setAllServices(servicesData);
     } catch (err: any) {
-      showToast('error', 'Failed to load data');
+      console.error('loadServices error:', err);
     } finally {
       setLoading(false);
+      setSyncingServices(false);
     }
-  }, [showToast]);
+  }, []);
 
-  useEffect(() => { loadServices(); }, [loadServices]);
+  useEffect(() => { loadServices(); }, []);
 
   useEffect(() => {
     const trimmed = search.trim();
     if (/^\d+$/.test(trimmed)) {
       const id = parseInt(trimmed, 10);
       const exists = allServices.some(s => s.service === id);
-      if (!exists) {
+      if (!exists && !searchedIds.current.has(id)) {
+        searchedIds.current.add(id);
         const timer = setTimeout(async () => {
           try {
             setSearchingId(id);

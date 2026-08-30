@@ -35,7 +35,7 @@ export function DepositsPage() {
     }
   }, [page, search, statusFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, []);
 
   // Live Auto-Refresh effect
   useEffect(() => {
