@@ -44,7 +44,7 @@ router.get('/settings', async (req, res) => {
 router.get('/recommended', async (req, res) => {
     try {
         const [rows] = await pool.execute(
-            "SELECT setting_value FROM settings WHERE setting_key = 'top_services_ids'"
+            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
         );
         if (rows.length > 0 && rows[0].setting_value) {
             const ids = rows[0].setting_value

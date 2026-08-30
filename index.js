@@ -51,24 +51,6 @@ const app = express();
                 await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT');
                 console.log('[Startup] Checked/Added custom_description column to service_custom table');
             } catch (e) {}
-
-            // Ensure reseller_withdrawal_requests table exists
-            await conn.execute(`
-                CREATE TABLE IF NOT EXISTS reseller_withdrawal_requests (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    reseller_id VARCHAR(100) NOT NULL,
-                    local_id INT DEFAULT NULL,
-                    amount DECIMAL(12,2) NOT NULL,
-                    bank_name VARCHAR(255) NOT NULL,
-                    account_number VARCHAR(255) NOT NULL,
-                    account_name VARCHAR(255) DEFAULT '',
-                    callback_url VARCHAR(500) DEFAULT '',
-                    status VARCHAR(50) DEFAULT 'pending',
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    sent_at DATETIME DEFAULT NULL
-                )
-            `);
-            console.log('[Startup] Checked/Created reseller_withdrawal_requests table');
         } finally {
             conn.release();
         }
@@ -127,6 +109,21 @@ app.use('/api/chat', chatRouter);
 app.use('/api/categories', getCategoriesRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/test', testNotifyRouter);
+
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Serve static frontend build
+app.use(express.static(path.join(__dirname, '..', 'dist')));
+app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'), (err) => {
+        if (err) next();
+    });
+});
 
 // Start server
 const startServer = (port) => {

@@ -24,7 +24,7 @@ router.post('/place', async (req, res) => {
             await conn.beginTransaction();
             
             // 1. Get rate multiplier
-            const [settingsRows] = await conn.execute("SELECT setting_value FROM settings WHERE setting_key = 'rate_multiplier'");
+            const [settingsRows] = await conn.execute('SELECT setting_value FROM settings WHERE setting_key = "rate_multiplier"');
             const rateMultiplier = settingsRows.length > 0 ? parseFloat(settingsRows[0].setting_value) : 55.0;
 
             // 2. Lock user row to prevent race conditions
@@ -89,11 +89,12 @@ router.post('/place', async (req, res) => {
             const newBalanceStr = newBalRows[0].balance;
 
             // 6. Insert Order into DB
+            const botId = getBotIdFromRequest(req);
             const [insertRes] = await conn.execute(
                 `INSERT INTO orders 
-                 (user_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
-                 VALUES (?, ?, ?, ?, ?, ?, 'pending', NOW())`,
-                [tgId, service, link, quantity, providerOrderId, totalCostEtb]
+                 (user_id, bot_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+                [tgId, botId, service, link, quantity, providerOrderId, totalCostEtb]
             );
 
             // 7. Log Transaction

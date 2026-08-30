@@ -34,7 +34,7 @@ router.get('/', async (req, res) => {
         let topServiceIds = [];
         if (reqCategory === 'Top Services') {
             const [topServicesRow] = await pool.execute(
-                "SELECT setting_value FROM settings WHERE setting_key = 'top_services_ids'"
+                'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
             );
             if (topServicesRow.length > 0 && topServicesRow[0].setting_value) {
                 topServiceIds = topServicesRow[0].setting_value
@@ -86,7 +86,7 @@ router.get('/', async (req, res) => {
 
         // 2. Fetch rate multiplier from DB
         const [settingsRows] = await pool.execute(
-            "SELECT setting_value FROM settings WHERE setting_key = 'rate_multiplier'"
+            'SELECT setting_value FROM settings WHERE setting_key = "rate_multiplier"'
         );
         let rateMultiplier = 55.0;
         if (settingsRows.length > 0) {
