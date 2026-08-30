@@ -16,12 +16,49 @@ let cachedServices = null;
 let lastCacheTime = 0;
 const CACHE_TTL_MS = 60 * 1000; // 1 minute cache
 
+function filterServices(services, { reqCategory, topServiceIds, reqIds, includeDisabled, reqSearch, reqLimit, customOnly }) {
+    let result = services;
+    if (reqCategory === 'Top Services' && topServiceIds.length > 0) {
+        const serviceMap = new Map(result.map(s => [s.service, s]));
+        result = topServiceIds
+            .map(id => serviceMap.get(id))
+            .filter(s => s !== undefined && s.is_enabled !== false && s.is_enabled !== 0);
+    } else if (reqCategory) {
+        result = result.filter(s => s.category === reqCategory);
+    }
+    if (reqIds) {
+        result = result.filter(s => reqIds.includes(s.service));
+    }
+    if (!includeDisabled) {
+        result = result.filter(s => s.is_enabled !== false && s.is_enabled !== 0);
+    }
+    if (customOnly) {
+        result = result.filter(s => s.has_custom || s.is_enabled === false);
+    }
+    if (reqSearch) {
+        result = result.filter(s => 
+            s.name.toLowerCase().includes(reqSearch) ||
+            String(s.service).includes(reqSearch) ||
+            s.category.toLowerCase().includes(reqSearch)
+        );
+    }
+    if (reqLimit && !isNaN(reqLimit) && reqLimit > 0) {
+        result = result.slice(0, reqLimit);
+    }
+    return result;
+}
+
 router.get('/', async (req, res) => {
     const forceRefresh = req.query.refresh === '1';
     const reqCategory = req.query.category || null;
     const reqIds = req.query.ids ? req.query.ids.split(',').map(id => parseInt(id, 10)) : null;
     const includeDisabled = req.query.include_disabled === '1';
+    const reqSearch = req.query.search ? req.query.search.trim().toLowerCase() : null;
+    const reqLimit = req.query.limit ? parseInt(req.query.limit, 10) : null;
+    const customOnly = req.query.custom_only === '1';
     const apiKey = process.env.GODOFPANEL_API_KEY;
+
+    const filterParams = { reqCategory, topServiceIds: [], reqIds, includeDisabled, reqSearch, reqLimit, customOnly };
 
     try {
         if (!apiKey) {
@@ -31,13 +68,12 @@ router.get('/', async (req, res) => {
         const now = Date.now();
         
         // Handle Top Services category from settings
-        let topServiceIds = [];
         if (reqCategory === 'Top Services') {
             const [topServicesRow] = await pool.execute(
                 'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
             );
             if (topServicesRow.length > 0 && topServicesRow[0].setting_value) {
-                topServiceIds = topServicesRow[0].setting_value
+                filterParams.topServiceIds = topServicesRow[0].setting_value
                     .split(',')
                     .map(s => parseInt(s.trim(), 10))
                     .filter(n => !isNaN(n));
@@ -45,19 +81,7 @@ router.get('/', async (req, res) => {
         }
 
         if (!forceRefresh && cachedServices && (now - lastCacheTime) < CACHE_TTL_MS) {
-            let result = cachedServices;
-            
-            if (reqCategory === 'Top Services' && topServiceIds.length > 0) {
-                // Filter and reorder to match exact order from settings
-                const serviceMap = new Map(result.map(s => [s.service, s]));
-                result = topServiceIds
-                    .map(id => serviceMap.get(id))
-                    .filter(s => s !== undefined && s.is_enabled !== false && s.is_enabled !== 0);
-            } else if (reqCategory) {
-                result = result.filter(s => s.category === reqCategory);
-            }
-            if (reqIds) result = result.filter(s => reqIds.includes(s.service));
-            return res.json(result);
+            return res.json(filterServices(cachedServices, filterParams));
         }
 
         // 1. Fetch raw services from GodOfPanel (with 15s timeout)
@@ -76,7 +100,6 @@ router.get('/', async (req, res) => {
         const rawServices = await response.json();
         
         if (!Array.isArray(rawServices)) {
-            // GodOfPanel might return { error: "..." } if key is invalid
             if (rawServices.error) {
                 console.error('[get_services] Provider Error:', rawServices.error);
                 return res.status(502).json({ error: rawServices.error });
@@ -163,50 +186,38 @@ router.get('/', async (req, res) => {
         cachedServices = finalServices;
         lastCacheTime = now;
         
-        // Filter result before sending
-        let result = finalServices;
-        
-        if (reqCategory === 'Top Services' && topServiceIds.length > 0) {
-            // Filter and reorder to match exact order from settings
-            const serviceMap = new Map(result.map(s => [s.service, s]));
-            result = topServiceIds
-                .map(id => serviceMap.get(id))
-                .filter(s => s !== undefined && s.is_enabled !== false && s.is_enabled !== 0);
-        } else if (reqCategory) {
-            result = result.filter(s => s.category === reqCategory);
-        }
-        if (reqIds) result = result.filter(s => reqIds.includes(s.service));
-
-        // Filter out disabled services unless explicitly requested
-        if (!includeDisabled) {
-            result = result.filter(s => s.is_enabled !== false && s.is_enabled !== 0);
-        }
-
-        return res.json(result);
+        return res.json(filterServices(finalServices, filterParams));
     } catch (err) {
-        console.error('[get_services] Error:', err);
+        console.error('[get_services] Provider Error or Timeout:', err.message);
         
-        // Fallback to cache if request fails but we have stale data
-        if (cachedServices) {
+        if (cachedServices && cachedServices.length > 0) {
             console.log('[get_services] Serving stale cache due to upstream error.');
-            let result = cachedServices;
-            
-            if (reqCategory === 'Top Services' && topServiceIds.length > 0) {
-                const serviceMap = new Map(result.map(s => [s.service, s]));
-                result = topServiceIds
-                    .map(id => serviceMap.get(id))
-                    .filter(s => s !== undefined && s.is_enabled !== false && s.is_enabled !== 0);
-            } else if (reqCategory) {
-                result = result.filter(s => s.category === reqCategory);
-            }
-            if (reqIds) result = result.filter(s => reqIds.includes(s.service));
-            if (!includeDisabled) {
-                result = result.filter(s => s.is_enabled !== false && s.is_enabled !== 0);
-            }
-            return res.json(result);
+            return res.json(filterServices(cachedServices, filterParams));
         }
 
-        return res.status(500).json({ error: 'Failed to fetch services from provider' });
+        // Fallback: Query local database service_custom so endpoint NEVER returns 500!
+        try {
+            const [customRows] = await pool.execute('SELECT service_id, custom_rate, profit_margin, is_enabled, custom_description FROM service_custom');
+            const fallbackServices = customRows.map(row => ({
+                service: row.service_id,
+                name: `Service #${row.service_id}`,
+                type: 'Default',
+                category: 'Custom / Saved',
+                rate: row.custom_rate ? parseFloat(row.custom_rate).toFixed(2) : '0.00',
+                min: 1,
+                max: 10000,
+                refill: false,
+                cancel: false,
+                average_time: 'Not specified',
+                is_enabled: row.is_enabled === 1 || row.is_enabled === true,
+                profit_margin: row.profit_margin || 0,
+                has_custom: true,
+                custom_description: row.custom_description
+            }));
+            return res.json(filterServices(fallbackServices, filterParams));
+        } catch (dbErr) {
+            return res.json([]);
+        }
     }
 });
 
