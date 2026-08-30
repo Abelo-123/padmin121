@@ -1,82 +1,52 @@
 import pool from './config/database.js';
 
-async function check() {
-    console.log('Testing queries directly using pool in server config:');
+async function fullVerification() {
+    console.log('=== Step 1: Testing reseller_withdrawal_requests creation & query ===');
     try {
-        console.log('\n--- 1. Testing Dashboard Queries ---');
-        const [[{ totalUsers }]] = await pool.execute('SELECT COUNT(*) as totalUsers FROM auth');
-        console.log('  totalUsers:', totalUsers);
-
-        const [[{ totalOrders }]] = await pool.execute('SELECT COUNT(*) as totalOrders FROM orders');
-        console.log('  totalOrders:', totalOrders);
-
-        const [[{ totalDeposits }]] = await pool.execute("SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')");
-        console.log('  totalDeposits:', totalDeposits);
-
-        const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
-        console.log('  totalRevenue:', totalRevenue);
-
-        console.log('  Testing Dashboard JOIN orders:');
-        const [recentOrders] = await pool.execute(`
-            SELECT o.*, 
-                   a.username as username, 
-                   a.first_name as first_name 
-            FROM orders o 
-            LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-            ORDER BY o.created_at DESC, o.id DESC LIMIT 10
+        await pool.execute(`
+            CREATE TABLE IF NOT EXISTS reseller_withdrawal_requests (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                reseller_id VARCHAR(100) NOT NULL,
+                local_id INT DEFAULT NULL,
+                amount DECIMAL(12,2) NOT NULL,
+                bank_name VARCHAR(255) NOT NULL,
+                account_number VARCHAR(255) NOT NULL,
+                account_name VARCHAR(255) DEFAULT '',
+                callback_url VARCHAR(500) DEFAULT '',
+                status VARCHAR(50) DEFAULT 'pending',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                sent_at DATETIME DEFAULT NULL
+            )
         `);
-        console.log('  recentOrders count:', recentOrders.length);
+        console.log('✅ Created/Verified table reseller_withdrawal_requests!');
 
-        console.log('  Testing Dashboard JOIN deposits:');
-        const [recentDeposits] = await pool.execute(`
-            SELECT d.*, 
-                   a.username as username, 
-                   a.first_name as first_name 
-            FROM deposits d 
-            LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-            ORDER BY d.created_at DESC, d.id DESC LIMIT 10
-        `);
-        console.log('  recentDeposits count:', recentDeposits.length);
-
-        console.log('\n--- 2. Testing Orders List Queries ---');
-        const limit = 5, offset = 0;
-        const [[{ total: ordersTotal }]] = await pool.execute(
-            `SELECT COUNT(DISTINCT o.id) as total FROM orders o LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR)`
-        );
-        console.log('  ordersTotal:', ordersTotal);
-
-        const [ordersList] = await pool.execute(
-            `SELECT o.*, 
-                    a.username as username, 
-                    a.first_name as first_name 
-             FROM orders o 
-             LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-             ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`,
-            [String(limit), String(offset)]
-        );
-        console.log('  ordersList count:', ordersList.length);
-
-        console.log('\n--- 3. Testing Deposits List Queries ---');
-        const [[{ total: depositsTotal }]] = await pool.execute(
-            `SELECT COUNT(DISTINCT d.id) as total FROM deposits d LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR)`
-        );
-        console.log('  depositsTotal:', depositsTotal);
-
-        const [depositsList] = await pool.execute(
-            `SELECT d.*, 
-                    a.username as username, 
-                    a.first_name as first_name 
-             FROM deposits d 
-             LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-             ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`,
-            [String(limit), String(offset)]
-        );
-        console.log('  depositsList count:', depositsList.length);
-
-        console.log('\n🎉 ALL QUERIES EXECUTED CLEANLY!');
+        const [rows] = await pool.execute('SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC');
+        console.log(`✅ reseller_withdrawal_requests query SUCCESS! Returned ${rows.length} rows.`);
     } catch (err) {
-        console.error('❌ SQL EXCEPTION:', err);
+        console.error('❌ reseller_withdrawal_requests Error:', err.message);
     }
+
+    console.log('\n=== Step 2: Testing getServices.js SQL Queries ===');
+    try {
+        const [topRows] = await pool.execute(
+            "SELECT setting_value FROM settings WHERE setting_key = 'top_services_ids'"
+        );
+        console.log('✅ top_services_ids query SUCCESS! Count:', topRows.length);
+
+        const [rateRows] = await pool.execute(
+            "SELECT setting_value FROM settings WHERE setting_key = 'rate_multiplier'"
+        );
+        console.log('✅ rate_multiplier query SUCCESS! Value:', rateRows[0]?.setting_value);
+
+        const [minRows] = await pool.execute(
+            "SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')"
+        );
+        console.log('✅ min-multiplier query SUCCESS! Count:', minRows.length);
+    } catch (err) {
+        console.error('❌ SQL Query Error:', err.message);
+    }
+
     process.exit();
 }
-check();
+
+fullVerification();

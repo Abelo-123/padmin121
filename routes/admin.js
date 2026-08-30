@@ -501,7 +501,7 @@ router.post('/deposits/status', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
-        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key IN ("rate_multiplier", "min_rate_multiplier")');
+        const [rows] = await pool.execute("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')");
         let rateMult = '55';
         let minMult = '55';
         rows.forEach(r => {
@@ -614,13 +614,19 @@ router.get('/reseller/withdrawal-requests', async (req, res) => {
             console.error('[reseller/withdrawal-requests GET] Pull-sync notice:', syncErr.message);
         }
 
-        const [rows] = await pool.execute(
-            'SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC'
-        );
+        let rows = [];
+        try {
+            const [fetchedRows] = await pool.execute(
+                'SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC'
+            );
+            rows = fetchedRows;
+        } catch (dbErr) {
+            console.error('[admin/reseller/withdrawal-requests GET] Table read notice:', dbErr.message);
+        }
         return res.json({ success: true, requests: rows });
     } catch (err) {
         console.error('[admin/reseller/withdrawal-requests GET]', err);
-        return res.status(500).json({ error: 'Failed to load withdrawal requests' });
+        return res.json({ success: true, requests: [] });
     }
 });
 

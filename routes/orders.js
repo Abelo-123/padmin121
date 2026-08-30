@@ -24,7 +24,7 @@ router.post('/place', async (req, res) => {
             await conn.beginTransaction();
             
             // 1. Get rate multiplier
-            const [settingsRows] = await conn.execute('SELECT setting_value FROM settings WHERE setting_key = "rate_multiplier"');
+            const [settingsRows] = await conn.execute("SELECT setting_value FROM settings WHERE setting_key = 'rate_multiplier'");
             const rateMultiplier = settingsRows.length > 0 ? parseFloat(settingsRows[0].setting_value) : 55.0;
 
             // 2. Lock user row to prevent race conditions
