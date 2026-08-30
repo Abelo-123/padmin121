@@ -600,7 +600,7 @@ router.get('/reseller/withdrawal-requests', async (req, res) => {
                                         w.bank_name || 'Bank',
                                         w.account_number || '0000',
                                         w.account_name || '',
-                                        `${primoraUrl}/api/admin/reseller/withdrawal/confirm`,
+                                        `${primoraUrl}/api/admin/reseller/withdrawal/callback`,
                                         w.status || 'pending',
                                         w.created_at ? new Date(w.created_at) : new Date()
                                     ]
