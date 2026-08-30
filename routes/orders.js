@@ -2,6 +2,7 @@ import { Router } from 'express';
 import pool from '../config/database.js';
 import { getTelegramUserId } from '../lib/auth.js';
 import { notifyNewOrder } from '../lib/notify.js';
+import { getBotIdFromRequest } from '../lib/bot.js';
 
 const router = Router();
 
