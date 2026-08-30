@@ -2,23 +2,10 @@
  * Complete Deposit — Verify & Credit Balance
  *
  * POST /api/complete-deposit
- *
- * Called by the frontend after the Chapa inline SDK payment succeeds.
- * Verifies the payment server-side with Chapa API, then credits the user's balance.
- *
- * Request body (JSON):
- *   { tx_ref: string, amount: number, chapa_ref?: string, initData: string }
- *
- * Response:
- *   Verified:  { success: true, new_balance, verified: true }
- *   Pending:   { success: true, pending: true, message: '...' }
- *   Already:   { success: true, new_balance, already_completed: true }
- *
- * Replaces: complete_deposit.php
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getBotIdAndUser } from '../lib/auth.js';
+import { getTelegramUserId } from '../lib/auth.js';
 import Chapa from '../lib/chapa.js';
 import { notifyDeposit } from '../lib/notify.js';
 
@@ -31,9 +18,7 @@ router.post('/', async (req, res) => {
         const { tx_ref: txRef, amount: rawAmount, chapa_ref: chapaRef, initData } = req.body;
         const amount = parseFloat(rawAmount) || 0;
 
-        // ─── Authenticate user ───────────────────────────────
-        const { botId, user: tgUser } = getBotIdAndUser(initData);
-        const tgId = tgUser?.id ? String(tgUser.id) : null;
+        const tgId = getTelegramUserId(initData);
         if (!tgId) {
             conn.release();
             return res.json({ success: false, error: 'User not authenticated' });
@@ -44,13 +29,12 @@ router.post('/', async (req, res) => {
             return res.json({ success: false, error: 'Missing transaction reference' });
         }
 
-        // ─── Begin transaction ───────────────────────────────
         await conn.beginTransaction();
 
-        // Lock the deposit row
+        // Lock deposit row
         const [deposits] = await conn.execute(
-            'SELECT * FROM deposits WHERE tx_ref = ? AND bot_id = ? FOR UPDATE',
-            [txRef, botId]
+            'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
+            [txRef]
         );
         let deposit = deposits[0];
 
@@ -58,13 +42,13 @@ router.post('/', async (req, res) => {
         if (!deposit) {
             if (amount > 0) {
                 await conn.execute(
-                    "INSERT INTO deposits (user_id, bot_id, amount, tx_ref, status) VALUES (?, ?, ?, ?, 'pending')",
-                    [tgId, botId, amount, txRef]
+                    "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
+                    [tgId, amount, txRef]
                 );
 
                 const [newDeposits] = await conn.execute(
-                    'SELECT * FROM deposits WHERE tx_ref = ? AND bot_id = ? FOR UPDATE',
-                    [txRef, botId]
+                    'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
+                    [txRef]
                 );
                 deposit = newDeposits[0];
             } else {
@@ -79,8 +63,8 @@ router.post('/', async (req, res) => {
             await conn.commit();
 
             const [balRows] = await conn.execute(
-                'SELECT balance FROM auth WHERE tg_id = ? AND bot_id = ?',
-                [deposit.user_id, botId]
+                'SELECT balance FROM auth WHERE tg_id = ?',
+                [deposit.user_id]
             );
             const balance = parseFloat(balRows[0]?.balance) || 0;
 
@@ -92,48 +76,46 @@ router.post('/', async (req, res) => {
             });
         }
 
-        // ─── VERIFY WITH CHAPA API ───────────────────────────
+        // Verify with Chapa API
         const chapa = new Chapa();
         const verifyResult = await chapa.verify(txRef);
 
         const chapaStatus = (verifyResult.data?.status ?? '').toLowerCase();
 
         if (verifyResult.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
-            // Use Chapa's VERIFIED amount (security: never trust frontend amount)
             const verifiedAmount = parseFloat(verifyResult.data?.amount) || deposit.amount;
             const verifiedChapaRef = verifyResult.data?.reference || chapaRef || '';
             const responseJson = JSON.stringify(verifyResult.raw);
 
             // Update deposit status
             await conn.execute(
-                "UPDATE deposits SET status = 'success', chapa_tx_ref = ?, chapa_response = ?, completed_at = NOW() WHERE id = ? AND bot_id = ?",
-                [verifiedChapaRef, responseJson, deposit.id, botId]
+                "UPDATE deposits SET status = 'success', chapa_tx_ref = ?, chapa_response = ?, completed_at = NOW() WHERE id = ?",
+                [verifiedChapaRef, responseJson, deposit.id]
             );
 
             // Credit user balance
             await conn.execute(
-                'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ? AND bot_id = ?',
-                [verifiedAmount, deposit.user_id, botId]
+                'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ?',
+                [verifiedAmount, deposit.user_id]
             );
 
             // Get new balance
             const [balRows] = await conn.execute(
-                'SELECT balance FROM auth WHERE tg_id = ? AND bot_id = ?',
-                [deposit.user_id, botId]
+                'SELECT balance FROM auth WHERE tg_id = ?',
+                [deposit.user_id]
             );
             const newBalance = parseFloat(balRows[0]?.balance) || 0;
 
             // Record transaction in ledger
             await conn.execute(
-                `INSERT INTO transactions (user_id, bot_id, type, amount, balance_after, reference_type, reference_id, description)
-                 VALUES (?, ?, 'deposit', ?, ?, 'deposit', ?, 'Chapa deposit')`,
-                [deposit.user_id, botId, verifiedAmount, newBalance, deposit.id]
+                `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description)
+                 VALUES (?, 'deposit', ?, ?, 'deposit', ?, 'Chapa deposit')`,
+                [deposit.user_id, verifiedAmount, newBalance, deposit.id]
             );
 
             await conn.commit();
             conn.release();
 
-            // Notify admin bot
             notifyDeposit({
                 uid: deposit.user_id,
                 amount: verifiedAmount.toString(),
@@ -146,13 +128,8 @@ router.post('/', async (req, res) => {
                 verified: true,
             });
         } else {
-            // Chapa hasn't confirmed yet — leave as pending, callback will handle later
             await conn.commit();
             conn.release();
-
-            console.log(
-                `[complete_deposit] Chapa verification for ${txRef}: ${verifyResult.data?.status ?? 'No status'}`
-            );
 
             return res.json({
                 success: true,

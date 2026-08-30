@@ -19,6 +19,7 @@ import getCategoriesRouter from './routes/getCategories.js';
 import adminRouter from './routes/admin.js';
 import pool from './config/database.js';
 import testNotifyRouter from './routes/testNotify.js';
+import { getBotIdFromRequest } from './lib/bot.js';
 
 const app = express();
 
@@ -67,6 +68,23 @@ const PORT = process.env.PORT || 3002;
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Automatically attach the bot_id used for DB queries to every JSON response
+app.use((req, res, next) => {
+    const originalJson = res.json;
+    res.json = function (data) {
+        const botId = req.botId || getBotIdFromRequest(req);
+        if (data && typeof data === 'object') {
+            if (!Array.isArray(data)) {
+                if (botId && data.bot_id === undefined) {
+                    data.bot_id = botId;
+                }
+            }
+        }
+        return originalJson.call(this, data);
+    };
+    next();
+});
 
 // Healthcheck
 app.get('/api/health', (req, res) => {

@@ -1,26 +1,25 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getBotIdAndUser } from '../lib/auth.js';
+import { getTelegramUserId } from '../lib/auth.js';
 
 const router = Router();
 
 router.post('/', async (req, res) => {
     const { initData, action, message } = req.body;
-    const { botId, user: tgUser } = getBotIdAndUser(initData);
-    const tgId = tgUser?.id ? String(tgUser.id) : null;
+    const tgId = getTelegramUserId(initData);
     if (!tgId) return res.status(401).json({ success: false, error: 'Not authenticated' });
 
     try {
         if (action === 'send') {
             await pool.execute(
-                'INSERT INTO chat_messages (user_id, bot_id, message, is_admin, created_at) VALUES (?, ?, ?, 0, NOW())',
-                [tgId, botId, message]
+                'INSERT INTO chat_messages (user_id, message, is_admin, created_at) VALUES (?, ?, 0, NOW())',
+                [tgId, message]
             );
 
             // Notify admin bot
             let firstName = 'User';
             try {
-                const [rows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? AND bot_id = ? LIMIT 1', [tgId, botId]);
+                const [rows] = await pool.execute('SELECT first_name FROM auth WHERE tg_id = ? LIMIT 1', [tgId]);
                 if (rows.length > 0 && rows[0].first_name) {
                     firstName = rows[0].first_name;
                 }
@@ -47,15 +46,14 @@ router.post('/', async (req, res) => {
             return res.json({ success: true });
         } else if (action === 'fetch') {
             const [messages] = await pool.execute(
-                'SELECT * FROM chat_messages WHERE user_id = ? AND bot_id = ? ORDER BY created_at ASC LIMIT 100',
-                [tgId, botId]
+                'SELECT * FROM chat_messages WHERE user_id = ? ORDER BY created_at ASC LIMIT 100',
+                [tgId]
             );
             return res.json({ success: true, messages });
         }
         return res.json({ success: false, error: 'Invalid action' });
     } catch (err) {
         console.error(err);
-        // Table might not exist yet, return empty
         if (action === 'fetch') return res.json({ success: true, messages: [] });
         return res.json({ success: false });
     }

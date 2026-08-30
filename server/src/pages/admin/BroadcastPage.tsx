@@ -38,6 +38,7 @@ export function BroadcastPage() {
   const [viewingDetailsBroadcast, setViewingDetailsBroadcast] = useState<AdminBroadcast | null>(null);
   const [recipientMessages, setRecipientMessages] = useState<BroadcastMessageDetail[]>([]);
   const [loadingRecipients, setLoadingRecipients] = useState(false);
+  const [recipientSearch, setRecipientSearch] = useState('');
 
   // Individual message edit state
   const [editingRecipientMessage, setEditingRecipientMessage] = useState<BroadcastMessageDetail | null>(null);
@@ -624,9 +625,31 @@ export function BroadcastPage() {
               <button className="modal__close" onClick={() => setViewingDetailsBroadcast(null)}>✕</button>
             </div>
             
-            <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '4px 0 16px 0', flexShrink: 0 }}>
+            <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: '4px 0 12px 0', flexShrink: 0 }}>
               Showing individual message delivery records for broadcast ID <strong>#{viewingDetailsBroadcast.id}</strong>. You can customize or delete messages for each user.
             </p>
+
+            {/* Search Filter by User First Name, Username, or Telegram ID */}
+            <div style={{ marginBottom: 12, flexShrink: 0 }}>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="🔍 Search by user's first name, username, or Telegram ID..."
+                value={recipientSearch}
+                onChange={e => setRecipientSearch(e.target.value)}
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '10px 14px',
+                  fontSize: 13,
+                  borderRadius: 8,
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  border: '1px solid var(--border-color)',
+                  color: 'var(--text-primary)',
+                  outline: 'none'
+                }}
+              />
+            </div>
 
             <div style={{ flexGrow: 1, overflowY: 'auto', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', background: 'rgba(0, 0, 0, 0.2)' }}>
               {loadingRecipients ? (
@@ -638,74 +661,95 @@ export function BroadcastPage() {
                   No recipient records found.
                 </div>
               ) : (
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: 'rgba(255, 255, 255, 0.05)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
-                      <th style={{ padding: '10px 12px' }}>Recipient</th>
-                      <th style={{ padding: '10px 12px' }}>Telegram ID</th>
-                      <th style={{ padding: '10px 12px' }}>Message Body</th>
-                      <th style={{ padding: '10px 12px' }}>Status</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recipientMessages.map((rm) => (
-                      <tr key={rm.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.03)' }}>
-                        <td style={{ padding: '10px 12px', fontWeight: 500 }}>
-                          <div>{rm.first_name || 'User'}</div>
-                          {rm.username && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>@{rm.username}</div>}
-                        </td>
-                        <td style={{ padding: '10px 12px', fontFamily: 'monospace', color: 'var(--text-muted)' }}>{rm.tg_id}</td>
-                        <td style={{ padding: '10px 12px', whiteSpace: 'pre-wrap', maxHeight: 80, overflow: 'hidden' }}>
-                          {rm.custom_message ? (
-                            <span style={{ color: '#fbbf24' }}>
-                              ⚠️ Customized:<br/>
-                              {rm.custom_message}
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)' }}>Default Broadcast</span>
-                          )}
-                        </td>
-                        <td style={{ padding: '10px 12px' }}>
-                          {rm.status === 'sent' ? (
-                            <span style={{ color: '#10b981' }}>✓ Sent</span>
-                          ) : (
-                            <span style={{ color: '#ef4444' }} title={rm.error_message || ''}>
-                              ✗ Failed
-                              <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{rm.error_message || 'Unknown error'}</div>
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                            {rm.status === 'sent' && (
-                              <>
-                                <button 
-                                  className="btn btn--secondary btn--sm" 
-                                  onClick={() => {
-                                    setEditingRecipientMessage(rm);
-                                    setRecipientCustomText(rm.custom_message || viewingDetailsBroadcast.message);
-                                    setRecipientCustomImage(viewingDetailsBroadcast.image_url || '');
-                                  }}
-                                  style={{ padding: '4px 8px', fontSize: 11 }}
-                                >
-                                  ✏️ Edit Custom
-                                </button>
-                                <button 
-                                  className="btn btn--secondary btn--sm" 
-                                  onClick={() => handleDeleteRecipientMessage(rm)}
-                                  style={{ padding: '4px 8px', fontSize: 11, color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.2)' }}
-                                >
-                                  🗑️ Delete
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                (() => {
+                  const filteredRecipients = recipientMessages.filter(rm => {
+                    if (!recipientSearch.trim()) return true;
+                    const q = recipientSearch.toLowerCase().trim();
+                    const nameMatch = rm.first_name ? rm.first_name.toLowerCase().includes(q) : false;
+                    const usernameMatch = rm.username ? rm.username.toLowerCase().includes(q) : false;
+                    const idMatch = String(rm.tg_id).includes(q);
+                    return nameMatch || usernameMatch || idMatch;
+                  });
+
+                  if (filteredRecipients.length === 0) {
+                    return (
+                      <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
+                        No users matching "{recipientSearch}"
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(255, 255, 255, 0.05)', borderBottom: '1px solid var(--border-color)', textAlign: 'left' }}>
+                          <th style={{ padding: '10px 12px' }}>Recipient</th>
+                          <th style={{ padding: '10px 12px' }}>Telegram ID</th>
+                          <th style={{ padding: '10px 12px' }}>Message Body</th>
+                          <th style={{ padding: '10px 12px' }}>Status</th>
+                          <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredRecipients.map((rm) => (
+                          <tr key={rm.id} style={{ borderBottom: '1px solid rgba(255, 255, 255, 0.03)' }}>
+                            <td style={{ padding: '10px 12px', fontWeight: 500 }}>
+                              <div>{rm.first_name || 'User'}</div>
+                              {rm.username && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>@{rm.username}</div>}
+                            </td>
+                            <td style={{ padding: '10px 12px', fontFamily: 'monospace', color: 'var(--text-muted)' }}>{rm.tg_id}</td>
+                            <td style={{ padding: '10px 12px', whiteSpace: 'pre-wrap', maxHeight: 80, overflow: 'hidden' }}>
+                              {rm.custom_message ? (
+                                <span style={{ color: '#fbbf24' }}>
+                                  ⚠️ Customized:<br/>
+                                  {rm.custom_message}
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)' }}>Default Broadcast</span>
+                              )}
+                            </td>
+                            <td style={{ padding: '10px 12px' }}>
+                              {rm.status === 'sent' ? (
+                                <span style={{ color: '#10b981' }}>✓ Sent</span>
+                              ) : (
+                                <span style={{ color: '#ef4444' }} title={rm.error_message || ''}>
+                                  ✗ Failed
+                                  <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{rm.error_message || 'Unknown error'}</div>
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ padding: '10px 12px', textAlign: 'right' }}>
+                              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                                {rm.status === 'sent' && (
+                                  <>
+                                    <button 
+                                      className="btn btn--secondary btn--sm" 
+                                      onClick={() => {
+                                        setEditingRecipientMessage(rm);
+                                        setRecipientCustomText(rm.custom_message || viewingDetailsBroadcast.message);
+                                        setRecipientCustomImage(viewingDetailsBroadcast.image_url || '');
+                                      }}
+                                      style={{ padding: '4px 8px', fontSize: 11 }}
+                                    >
+                                      ✏️ Edit Custom
+                                    </button>
+                                    <button 
+                                      className="btn btn--secondary btn--sm" 
+                                      onClick={() => handleDeleteRecipientMessage(rm)}
+                                      style={{ padding: '4px 8px', fontSize: 11, color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.2)' }}
+                                    >
+                                      🗑️ Delete
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  );
+                })()
               )}
             </div>
 

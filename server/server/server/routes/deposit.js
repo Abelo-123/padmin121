@@ -2,25 +2,12 @@
  * Deposit Handler — Chapa Payment Integration
  *
  * POST /api/deposit
- *
- * Handles two flows:
- *   1. INLINE SDK mode: Frontend provides tx_ref → just create DB row
- *   2. REDIRECT mode: No tx_ref → initialize Chapa API, return checkout_url
- *
- * Request body (JSON):
- *   { amount: number, initData: string, tx_ref?: string }
- *
- * Response:
- *   Inline:   { success: true, tx_ref, deposit_id }
- *   Redirect: { success: true, checkout_url, tx_ref }
- *
- * Replaces: deposit_handler.php
  */
 import { Router } from 'express';
 import crypto from 'crypto';
 import pool from '../config/database.js';
 import Chapa from '../lib/chapa.js';
-import { getBotIdAndUser } from '../lib/auth.js';
+import { getTelegramUserId } from '../lib/auth.js';
 
 const router = Router();
 
@@ -32,7 +19,6 @@ router.post('/', async (req, res) => {
         const { amount: rawAmount, initData, tx_ref: txRef } = req.body;
         const amount = parseFloat(rawAmount) || 0;
 
-        // ─── Validate amount ─────────────────────────────────
         if (!amount || amount < MIN_DEPOSIT) {
             return res.json({ success: false, error: `Minimum deposit is ${MIN_DEPOSIT} ETB` });
         }
@@ -40,30 +26,25 @@ router.post('/', async (req, res) => {
             return res.json({ success: false, error: `Maximum deposit is ${MAX_DEPOSIT.toLocaleString()} ETB` });
         }
 
-        // ─── Authenticate user via Telegram initData ─────────
-        const { botId, user: tgUser } = getBotIdAndUser(initData);
-        const tgId = tgUser?.id ? String(tgUser.id) : null;
+        const tgId = getTelegramUserId(initData);
         if (!tgId) {
             return res.json({ success: false, error: 'User not authenticated' });
         }
 
-        // ─── Find or create user ─────────────────────────────
-        let [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ? AND bot_id = ?', [tgId, botId]);
+        let [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
         let user = users[0];
 
         if (!user) {
             await pool.execute(
-                "INSERT INTO auth (tg_id, bot_id, balance, auth_provider, last_login) VALUES (?, ?, 0.00, 'telegram', NOW())",
-                [tgId, botId]
+                "INSERT INTO auth (tg_id, balance, auth_provider, last_login) VALUES (?, 0.00, 'telegram', NOW())",
+                [tgId]
             );
-            [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ? AND bot_id = ?', [tgId, botId]);
+            [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
             user = users[0];
         }
 
-        // ═══ FLOW A: INLINE SDK MODE (tx_ref provided by frontend) ═══
         if (txRef) {
-            // Check if tx_ref already exists (idempotent)
-            const [existing] = await pool.execute('SELECT id FROM deposits WHERE tx_ref = ? AND bot_id = ?', [txRef, botId]);
+            const [existing] = await pool.execute('SELECT id FROM deposits WHERE tx_ref = ?', [txRef]);
 
             if (existing[0]) {
                 return res.json({
@@ -73,10 +54,9 @@ router.post('/', async (req, res) => {
                 });
             }
 
-            // Create a pending deposit record
             const [result] = await pool.execute(
-                "INSERT INTO deposits (user_id, bot_id, amount, tx_ref, status) VALUES (?, ?, ?, ?, 'pending')",
-                [tgId, botId, amount, txRef]
+                "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
+                [tgId, amount, txRef]
             );
 
             if (result.insertId) {
@@ -90,16 +70,13 @@ router.post('/', async (req, res) => {
             }
         }
 
-        // ═══ FLOW B: REDIRECT MODE (server generates tx_ref + calls Chapa) ═══
         const generatedTxRef = `DEP-${tgId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
-        // Insert pending deposit
         await pool.execute(
-            "INSERT INTO deposits (user_id, bot_id, amount, tx_ref, status) VALUES (?, ?, ?, ?, 'pending')",
-            [tgId, botId, amount, generatedTxRef]
+            "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
+            [tgId, amount, generatedTxRef]
         );
 
-        // Call Chapa API to initialize payment
         const chapa = new Chapa();
         const result = await chapa.initialize({
             amount,
@@ -112,11 +89,9 @@ router.post('/', async (req, res) => {
         if (result.success && result.data?.checkout_url) {
             const checkoutUrl = result.data.checkout_url;
 
-            // Save checkout_url in DB
-            await pool.execute('UPDATE deposits SET checkout_url = ? WHERE tx_ref = ? AND bot_id = ?', [
+            await pool.execute('UPDATE deposits SET checkout_url = ? WHERE tx_ref = ?', [
                 checkoutUrl,
                 generatedTxRef,
-                botId,
             ]);
 
             return res.json({
