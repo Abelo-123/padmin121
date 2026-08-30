@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getBotIdAndUser } from '../lib/auth.js';
+import { getTelegramUserId } from '../lib/auth.js';
 import { notifyNewUser } from '../lib/notify.js';
 
 const router = Router();
@@ -8,25 +8,9 @@ const router = Router();
 // get_settings
 router.get('/settings', async (req, res) => {
     try {
-        const initData = req.query.initData || '';
-        const { botId } = getBotIdAndUser(initData);
         let [rows] = await pool.execute(
-            'SELECT setting_key, setting_value, bot_id FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
-            [botId, botId]
+            'SELECT setting_key, setting_value FROM settings'
         );
-        
-        if (rows.length === 0) {
-            // Seed settings by copying settings from another bot if any exist
-            const [anySettings] = await pool.execute('SELECT DISTINCT bot_id FROM settings LIMIT 1');
-            if (anySettings.length > 0) {
-                const sourceBotId = anySettings[0].bot_id;
-                const [sourceRows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE bot_id = ?', [sourceBotId]);
-                for (const s of sourceRows) {
-                    await pool.execute('INSERT IGNORE INTO settings (setting_key, bot_id, setting_value) VALUES (?, ?, ?)', [s.setting_key, botId, s.setting_value]);
-                }
-                [rows] = await pool.execute('SELECT setting_key, setting_value, bot_id FROM settings WHERE bot_id = ?', [botId]);
-            }
-        }
 
         const settings = {
             rateMultiplier: 55,
@@ -61,14 +45,11 @@ router.get('/settings', async (req, res) => {
     }
 });
 
-// get_recommended - now uses top_services_ids from settings
+// get_recommended - uses top_services_ids from settings
 router.get('/recommended', async (req, res) => {
     try {
-        const initData = req.query.initData || '';
-        const { botId } = getBotIdAndUser(initData);
         const [rows] = await pool.execute(
-            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" AND (bot_id = ? OR bot_id = "" OR bot_id IS NULL) ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END) LIMIT 1',
-            [botId, botId]
+            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" LIMIT 1'
         );
         if (rows.length > 0 && rows[0].setting_value) {
             const ids = rows[0].setting_value
@@ -87,12 +68,11 @@ router.get('/recommended', async (req, res) => {
 // get alerts
 router.post('/alerts', async (req, res) => {
     const { initData } = req.body;
-    const { botId, user } = getBotIdAndUser(initData);
-    const tgId = user?.id ? String(user.id) : null;
+    const tgId = getTelegramUserId(initData);
     if (!tgId) return res.json({ success: false, unreadCount: 0, alerts: [] });
 
     try {
-        const [alerts] = await pool.execute('SELECT * FROM alerts WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT 50', [tgId, botId]);
+        const [alerts] = await pool.execute('SELECT * FROM alerts WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', [tgId]);
         const unreadCount = alerts.filter(a => a.is_read === 0 || a.is_read === false).length;
         return res.json({ success: true, unreadCount, alerts });
     } catch (err) {
@@ -104,12 +84,11 @@ router.post('/alerts', async (req, res) => {
 // mark alerts read
 router.post('/alerts/mark-read', async (req, res) => {
     const { initData } = req.body;
-    const { botId, user } = getBotIdAndUser(initData);
-    const tgId = user?.id ? String(user.id) : null;
+    const tgId = getTelegramUserId(initData);
     if (!tgId) return res.json({ success: false });
 
     try {
-        await pool.execute('UPDATE alerts SET is_read = 1 WHERE user_id = ? AND bot_id = ?', [tgId, botId]);
+        await pool.execute('UPDATE alerts SET is_read = 1 WHERE user_id = ?', [tgId]);
         return res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -120,31 +99,30 @@ router.post('/alerts/mark-read', async (req, res) => {
 // auth (for telegram_auth.php)
 router.post('/auth', async (req, res) => {
     const { initData } = req.body;
-    const { botId, user: tgUser } = getBotIdAndUser(initData);
-    const tgId = tgUser?.id ? String(tgUser.id) : null;
+    const tgId = getTelegramUserId(initData);
     
     if (!tgId) return res.status(401).json({ success: false });
 
+    const tgUser = (req.body.user) || {};
     const firstName = tgUser.first_name || '';
     const lastName = tgUser.last_name || '';
     const username = tgUser.username || '';
     const photoUrl = tgUser.photo_url || '';
 
     try {
-        let [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ? AND bot_id = ?', [tgId, botId]);
+        let [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
         if (users.length === 0) {
             await pool.execute(
-                "INSERT INTO auth (tg_id, bot_id, username, first_name, last_name, photo_url, balance, auth_provider, last_login) VALUES (?, ?, ?, ?, ?, ?, 0.00, 'telegram', NOW())", 
-                [tgId, botId, username, firstName, lastName, photoUrl]
+                "INSERT INTO auth (tg_id, username, first_name, last_name, photo_url, balance, auth_provider, last_login) VALUES (?, ?, ?, ?, ?, 0.00, 'telegram', NOW())", 
+                [tgId, username, firstName, lastName, photoUrl]
             );
-            [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ? AND bot_id = ?', [tgId, botId]);
+            [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
             
-            // Notify new user registration
             notifyNewUser({ uid: tgId, uuid: username || firstName });
         } else {
             await pool.execute(
-                'UPDATE auth SET username = ?, first_name = ?, last_name = ?, photo_url = ?, last_login = NOW() WHERE tg_id = ? AND bot_id = ?', 
-                [username, firstName, lastName, photoUrl, tgId, botId]
+                'UPDATE auth SET username = ?, first_name = ?, last_name = ?, photo_url = ?, last_login = NOW() WHERE tg_id = ?', 
+                [username, firstName, lastName, photoUrl, tgId]
             );
         }
         const user = users[0];
@@ -152,7 +130,7 @@ router.post('/auth', async (req, res) => {
         return res.json({ 
             success: true, 
             user: {
-                id: user.tg_id, // we return tg_id as id for frontend compatibility
+                id: user.tg_id,
                 tg_id: user.tg_id,
                 username: user.username || username,
                 first_name: user.first_name || firstName,
@@ -168,14 +146,10 @@ router.post('/auth', async (req, res) => {
     }
 });
 
-// log-init-data
 router.post('/log-init-data', async (req, res) => {
-    // This endpoint can be phased out as /auth handles all user info now,
-    // but returning success to ensure backward compatibility.
     return res.json({ success: true });
 });
 
-// heartbeat
 router.get('/heartbeat', async (req, res) => {
     return res.json({ ok: 1 });
 });

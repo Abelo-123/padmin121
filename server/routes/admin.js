@@ -30,12 +30,10 @@ router.get('/dashboard', async (req, res) => {
 
         const [rawRecentDeposits] = await pool.execute(`
             SELECT d.*, 
-                   MAX(a.username) as username, 
-                   MAX(a.first_name) as first_name 
+                   a.username as username, 
+                   a.first_name as first_name 
             FROM deposits d 
             LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-            WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)
-            GROUP BY d.id 
             ORDER BY d.created_at DESC, d.id DESC LIMIT 10
         `);
 
@@ -205,12 +203,11 @@ router.get('/orders', async (req, res) => {
 
         const [orders] = await pool.execute(
             `SELECT o.*, 
-                    MAX(a.username) as username, 
-                    MAX(a.first_name) as first_name 
+                    a.username as username, 
+                    a.first_name as first_name 
              FROM orders o 
              LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
              ${whereClause} 
-             GROUP BY o.id 
              ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`,
             [...params, String(limit), String(offset)]
         );
@@ -231,7 +228,7 @@ router.get('/deposits', async (req, res) => {
         const status = req.query.status || '';
         const offset = (page - 1) * limit;
 
-        let whereClause = "WHERE (d.bot_id LIKE '%8958935808%' OR d.bot_id = '' OR d.bot_id IS NULL)";
+        let whereClause = 'WHERE 1=1';
         let params = [];
 
         if (search) {
@@ -257,12 +254,11 @@ router.get('/deposits', async (req, res) => {
 
         const [deposits] = await pool.execute(
             `SELECT d.*, 
-                    MAX(a.username) as username, 
-                    MAX(a.first_name) as first_name 
+                    a.username as username, 
+                    a.first_name as first_name 
              FROM deposits d 
              LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
              ${whereClause} 
-             GROUP BY d.id 
              ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`,
             [...params, String(limit), String(offset)]
         );
@@ -284,10 +280,8 @@ router.get('/deposits', async (req, res) => {
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/settings', async (req, res) => {
     try {
-        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
         const [rows] = await pool.execute(
-            'SELECT setting_key, setting_value FROM settings WHERE bot_id = ? OR bot_id = "" OR bot_id IS NULL ORDER BY (CASE WHEN bot_id = ? THEN 1 ELSE 2 END)',
-            [botId, botId]
+            'SELECT setting_key, setting_value FROM settings'
         );
         const settings = {};
         rows.forEach(r => { settings[r.setting_key] = r.setting_value; });
@@ -313,12 +307,9 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        const botId = process.env.BOT_ID || (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '8958935808');
-
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE with bot_id
         await pool.execute(
-            'INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, botId, value, value]
+            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [key, value, value]
         );
 
         return res.json({ success: true });
