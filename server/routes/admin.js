@@ -530,17 +530,29 @@ router.post('/deposits/status', async (req, res) => {
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
         const [rows] = await pool.execute("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')");
-        let rateMult = '55.0';
-        let minMult = '55.0';
+        let rateMult = null;
+        let minMult = null;
         rows.forEach(r => {
             if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
             if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
         });
-        const finalMult = parseFloat(minMult) || parseFloat(rateMult) || 55.0;
+
+        let finalMult = 55.0;
+        const numMin = minMult !== null ? parseFloat(minMult) : 0;
+        const numRate = rateMult !== null ? parseFloat(rateMult) : 0;
+
+        if (numMin > 0 && numRate > 0) {
+            finalMult = Math.min(numMin, numRate);
+        } else if (numMin > 0) {
+            finalMult = numMin;
+        } else if (numRate > 0) {
+            finalMult = numRate;
+        }
+
         return res.json({
             success: true,
-            rate_multiplier: rateMult,
-            min_rate_multiplier: minMult,
+            rate_multiplier: rateMult || '55.0',
+            min_rate_multiplier: minMult || '55.0',
             joadmin_multiplier: finalMult
         });
     } catch (err) {
@@ -859,6 +871,21 @@ router.post('/settings', async (req, res) => {
             'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
             [valStr, key]
         );
+
+        if (key === 'rate_multiplier' || key === 'min_rate_multiplier') {
+            await pool.execute(
+                "UPDATE settings SET setting_value = ? WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')",
+                [valStr]
+            );
+            await pool.execute(
+                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES ('rate_multiplier', '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [valStr, valStr]
+            );
+            await pool.execute(
+                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES ('min_rate_multiplier', '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [valStr, valStr]
+            );
+        }
 
         // If no existing row was updated, insert rows for default bot_id ('') and '8958935808'
         if (updateRes.affectedRows === 0) {
