@@ -149,8 +149,9 @@ router.get('/users', async (req, res) => {
 
         const username = req.query.username || '';
         if (username) {
-            conditions.push('username LIKE ?');
-            params.push(`%${username}%`);
+            conditions.push('(username LIKE ? OR first_name LIKE ? OR last_name LIKE ? OR tg_id LIKE ?)');
+            const u = `%${username}%`;
+            params.push(u, u, u, u);
         }
 
         if (conditions.length > 0) {

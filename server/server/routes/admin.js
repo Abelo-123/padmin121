@@ -72,11 +72,23 @@ router.get('/users', async (req, res) => {
 
         let whereClause = '';
         let params = [];
+        const conditions = [];
 
         if (search) {
-            whereClause = 'WHERE tg_id LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?';
+            conditions.push('(tg_id LIKE ? OR username LIKE ? OR first_name LIKE ? OR last_name LIKE ?)');
             const s = `%${search}%`;
-            params = [s, s, s, s];
+            params.push(s, s, s, s);
+        }
+
+        const username = req.query.username || '';
+        if (username) {
+            conditions.push('(username LIKE ? OR first_name LIKE ? OR last_name LIKE ? OR tg_id LIKE ?)');
+            const u = `%${username}%`;
+            params.push(u, u, u, u);
+        }
+
+        if (conditions.length > 0) {
+            whereClause = 'WHERE ' + conditions.join(' AND ');
         }
 
         const validSortColumns = {
