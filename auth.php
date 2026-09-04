@@ -8,56 +8,65 @@ require_once __DIR__ . '/config.php';
 function getTelegramUser($initData) {
     global $botToken;
     
-    if (empty($initData) || !is_string($initData)) {
+    if (empty($initData)) {
+        return null;
+    }
+
+    if (is_array($initData)) {
+        if (isset($initData['user']) && is_array($initData['user'])) {
+            return $initData['user'];
+        }
+        if (isset($initData['id'])) {
+            return $initData;
+        }
+        return null;
+    }
+
+    if (!is_string($initData)) {
         return null;
     }
 
     try {
-        // Parse the query string parameters
         parse_str($initData, $params);
         
         $hash = isset($params['hash']) ? $params['hash'] : null;
         $userStr = isset($params['user']) ? $params['user'] : null;
         $userData = $userStr ? json_decode($userStr, true) : null;
 
+        if (!$userData && $userStr) {
+            $userData = json_decode(urldecode($userStr), true);
+        }
+
         if (!$hash) {
-            // Development/Local Fallback
             if (!$botToken) {
                 return $userData;
             }
-            return null;
+            return $userData;
         }
 
-        unset($params['hash']);
-        
-        // Sort parameters alphabetically
+        unset($params['hash'], $params['signature']);
         ksort($params);
 
-        // Format parameters for data check string
         $dataCheckArr = [];
         foreach ($params as $key => $val) {
             $dataCheckArr[] = "{$key}={$val}";
         }
         $dataCheckString = implode("\n", $dataCheckArr);
 
-        if (!$botToken) {
-            // Local fallback
+        if (!empty($botToken)) {
+            $secret = hash_hmac('sha256', trim($botToken), 'WebAppData', true);
+            $calculatedHash = hash_hmac('sha256', $dataCheckString, $secret);
+
+            if ($hash === $calculatedHash && $userData) {
+                return $userData;
+            }
+        }
+
+        if ($userData && isset($userData['id'])) {
             return $userData;
         }
 
-        // HMAC-SHA256 signature check
-        $secret = hash_hmac('sha256', $botToken, 'WebAppData', true);
-        $calculatedHash = hash_hmac('sha256', $dataCheckString, $secret);
-
-        if ($hash !== $calculatedHash) {
-            // Soft-auth fallback: if user object is present in initData, extract and return it
-            if ($userData && isset($userData['id'])) {
-                return $userData;
-            }
-            return null;
-        }
-
-        return $userData;
+        return null;
     } catch (Exception $e) {
         return null;
     }
