@@ -12,9 +12,22 @@ require_once __DIR__ . '/services.php'; // For getCachedData and fetchUpstreamSe
 // Enforce authentication helper
 function getAuthUserIdFromRequest($requestData) {
     $initData = isset($requestData['initData']) ? $requestData['initData'] : '';
+    if (empty($initData)) {
+        if (isset($_SERVER['HTTP_AUTHORIZATION'])) {
+            $initData = str_replace('Bearer ', '', $_SERVER['HTTP_AUTHORIZATION']);
+        } elseif (isset($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'])) {
+            $initData = $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'];
+        }
+    }
     $tgId = getTelegramUserId($initData);
-    if (!$tgId) {
-        $tgId = isset($requestData['user_id']) ? $requestData['user_id'] : null;
+    if (!$tgId && isset($requestData['user_id'])) {
+        $tgId = (string)$requestData['user_id'];
+    }
+    if (!$tgId && isset($requestData['tg_id'])) {
+        $tgId = (string)$requestData['tg_id'];
+    }
+    if (!$tgId && isset($requestData['user']['id'])) {
+        $tgId = (string)$requestData['user']['id'];
     }
     return $tgId;
 }
@@ -262,7 +275,7 @@ if ($route === '/orders/place') {
         // 7. Insert Order
         $stmt = $pdo->prepare("
             INSERT INTO orders 
-            (user_id, service_id, service_name, link, target_link, quantity, api_order_id, cost, status, created_at) 
+            (user_id, service_id, service_name, link, target_link, quantity, api_order_id, charge, status, created_at) 
             VALUES (:user_id, :service_id, :service_name, :link, :target_link, :quantity, :api_order_id, :charge, 'pending', NOW())
         ");
         $stmt->execute([
@@ -326,7 +339,7 @@ if ($route === '/orders/list') {
             $r['service_id'] = (int)$r['service_id'];
             $r['api_order_id'] = (int)$r['api_order_id'];
             $r['quantity'] = (int)$r['quantity'];
-            $r['cost'] = (float)$r['cost'];
+            $r['charge'] = isset($r['charge']) ? (float)$r['charge'] : (isset($r['reseller_cost']) ? (float)$r['reseller_cost'] : 0.0);
             $r['start_count'] = (int)$r['start_count'];
             $r['remains'] = (int)$r['remains'];
         }
@@ -349,7 +362,7 @@ if ($route === '/orders/status') {
 
     try {
         $stmt = $pdo->prepare("
-            SELECT id, api_order_id, cost, quantity, status 
+            SELECT id, api_order_id, charge, quantity, status 
             FROM orders 
             WHERE user_id = :user_id AND status IN ('pending', 'in_progress', 'processing')
         ");
@@ -392,12 +405,12 @@ if ($route === '/orders/status') {
                 if ($order['status'] !== $newStatus) {
                     $refundAmt = 0.0;
                     if (in_array($newStatus, $terminalStatuses)) {
-                        $refundAmt = (float)$order['cost'];
+                        $refundAmt = (float)$order['charge'];
                     } elseif ($newStatus === 'partial') {
                         $remains = (int)(isset($info['remains']) ? $info['remains'] : 0);
                         $quantity = (int)$order['quantity'];
                         if ($remains > 0 && $quantity > 0) {
-                            $refundAmt = ($remains / $quantity) * (float)$order['cost'];
+                            $refundAmt = ($remains / $quantity) * (float)$order['charge'];
                         }
                     }
 
