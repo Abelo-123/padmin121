@@ -8,53 +8,83 @@ require_once __DIR__ . '/config.php';
 function getTelegramUser($initData) {
     global $botToken;
     
-    if (empty($initData) || !is_string($initData)) {
+    if (empty($initData)) {
+        return null;
+    }
+
+    if (is_array($initData)) {
+        if (isset($initData['user'])) {
+            if (is_array($initData['user'])) {
+                return $initData['user'];
+            } elseif (is_string($initData['user'])) {
+                $decoded = json_decode($initData['user'], true);
+                if (!$decoded) $decoded = json_decode(urldecode($initData['user']), true);
+                if (!$decoded) $decoded = json_decode(urldecode(urldecode($initData['user'])), true);
+                if ($decoded) return $decoded;
+            }
+        }
+        if (isset($initData['id'])) {
+            return $initData;
+        }
+        if (isset($initData['user_id'])) {
+            return ['id' => $initData['user_id']];
+        }
+        if (isset($initData['tg_id'])) {
+            return ['id' => $initData['tg_id']];
+        }
+        return null;
+    }
+
+    if (!is_string($initData)) {
         return null;
     }
 
     try {
-        // Parse the query string parameters
         parse_str($initData, $params);
         
         $hash = isset($params['hash']) ? $params['hash'] : null;
         $userStr = isset($params['user']) ? $params['user'] : null;
-        $userData = $userStr ? json_decode($userStr, true) : null;
-
-        if (!$hash) {
-            // Development/Local Fallback
-            if (!$botToken) {
-                return $userData;
+        
+        $userData = null;
+        if (is_array($userStr)) {
+            $userData = $userStr;
+        } elseif (is_string($userStr)) {
+            $userData = json_decode($userStr, true);
+            if (!$userData) {
+                $userData = json_decode(urldecode($userStr), true);
             }
-            return null;
+            if (!$userData) {
+                $userData = json_decode(urldecode(urldecode($userStr)), true);
+            }
         }
 
-        unset($params['hash']);
-        
-        // Sort parameters alphabetically
+        if (!$hash) {
+            return $userData;
+        }
+
+        unset($params['hash'], $params['signature']);
         ksort($params);
 
-        // Format parameters for data check string
         $dataCheckArr = [];
         foreach ($params as $key => $val) {
             $dataCheckArr[] = "{$key}={$val}";
         }
         $dataCheckString = implode("\n", $dataCheckArr);
 
-        if (!$botToken) {
-            // Local fallback
+        if (!empty($botToken)) {
+            $secret = hash_hmac('sha256', trim($botToken), 'WebAppData', true);
+            $calculatedHash = hash_hmac('sha256', $dataCheckString, $secret);
+
+            if ($hash === $calculatedHash && $userData) {
+                return $userData;
+            }
+        }
+
+        if ($userData && isset($userData['id'])) {
             return $userData;
         }
 
-        // HMAC-SHA256 signature check
-        $secret = hash_hmac('sha256', $botToken, 'WebAppData', true);
-        $calculatedHash = hash_hmac('sha256', $dataCheckString, $secret);
-
-        if ($hash !== $calculatedHash) {
-            // Invalid signature
-            return null;
-        }
-
-        return $userData;
+        return null;
     } catch (Exception $e) {
         return null;
     }

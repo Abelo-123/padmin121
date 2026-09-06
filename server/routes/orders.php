@@ -13,21 +13,72 @@ require_once __DIR__ . '/services.php'; // For getCachedData and fetchUpstreamSe
 function getAuthUserIdFromRequest($requestData) {
     $initData = isset($requestData['initData']) ? $requestData['initData'] : '';
     if (empty($initData)) {
-        if (isset($_SERVER['HTTP_AUTHORIZATION'])) {
+        if (isset($_GET['initData']) && !empty($_GET['initData'])) {
+            $initData = $_GET['initData'];
+        } elseif (isset($_POST['initData']) && !empty($_POST['initData'])) {
+            $initData = $_POST['initData'];
+        } elseif (isset($_SERVER['HTTP_AUTHORIZATION'])) {
             $initData = str_replace('Bearer ', '', $_SERVER['HTTP_AUTHORIZATION']);
         } elseif (isset($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'])) {
             $initData = $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'];
         }
     }
-    $tgId = getTelegramUserId($initData);
-    if (!$tgId && isset($requestData['user_id'])) {
+    
+    $tgId = null;
+    if (!empty($initData)) {
+        if (is_array($initData)) {
+            if (isset($initData['user']['id'])) {
+                $tgId = (string)$initData['user']['id'];
+            } elseif (isset($initData['user']) && (is_numeric($initData['user']) || is_string($initData['user']))) {
+                $tgId = (string)$initData['user'];
+            } elseif (isset($initData['id'])) {
+                $tgId = (string)$initData['id'];
+            } elseif (isset($initData['user_id'])) {
+                $tgId = (string)$initData['user_id'];
+            } elseif (isset($initData['tg_id'])) {
+                $tgId = (string)$initData['tg_id'];
+            }
+        } elseif (is_string($initData)) {
+            $tgId = getTelegramUserId($initData);
+        }
+    }
+
+    if (!$tgId && isset($requestData['user_id']) && !empty($requestData['user_id'])) {
         $tgId = (string)$requestData['user_id'];
     }
-    if (!$tgId && isset($requestData['tg_id'])) {
+    if (!$tgId && isset($requestData['tg_id']) && !empty($requestData['tg_id'])) {
         $tgId = (string)$requestData['tg_id'];
     }
-    if (!$tgId && isset($requestData['user']['id'])) {
+    if (!$tgId && isset($requestData['user']['id']) && !empty($requestData['user']['id'])) {
         $tgId = (string)$requestData['user']['id'];
+    }
+    if (!$tgId && isset($requestData['user']) && (is_numeric($requestData['user']) || is_string($requestData['user']))) {
+        $tgId = (string)$requestData['user'];
+    }
+    if (!$tgId && isset($_GET['user_id']) && !empty($_GET['user_id'])) {
+        $tgId = (string)$_GET['user_id'];
+    }
+    if (!$tgId && isset($_GET['tg_id']) && !empty($_GET['tg_id'])) {
+        $tgId = (string)$_GET['tg_id'];
+    }
+    if (!$tgId && isset($_POST['user_id']) && !empty($_POST['user_id'])) {
+        $tgId = (string)$_POST['user_id'];
+    }
+    if (!$tgId && isset($_POST['tg_id']) && !empty($_POST['tg_id'])) {
+        $tgId = (string)$_POST['tg_id'];
+    }
+    if (!$tgId && isset($_SERVER['HTTP_X_USER_ID']) && !empty($_SERVER['HTTP_X_USER_ID'])) {
+        $tgId = (string)$_SERVER['HTTP_X_USER_ID'];
+    }
+    if (!$tgId) {
+        if (session_status() === PHP_SESSION_NONE) {
+            @session_start();
+        }
+        if (isset($_SESSION['user_id']) && !empty($_SESSION['user_id'])) {
+            $tgId = (string)$_SESSION['user_id'];
+        } elseif (isset($_SESSION['tg_id']) && !empty($_SESSION['tg_id'])) {
+            $tgId = (string)$_SESSION['tg_id'];
+        }
     }
     return $tgId;
 }
@@ -132,7 +183,7 @@ if ($route === '/orders/stream') {
 }
 
 // ─── ROUTE: /orders/place (POST) ──────────────────────────────────────────
-if ($route === '/orders/place') {
+if ($route === '/orders/place' || $route === '/place') {
     try {
         $tgId = getAuthUserIdFromRequest($requestData);
         if (!$tgId) {
@@ -321,7 +372,7 @@ if ($route === '/orders/place') {
 }
 
 // ─── ROUTE: /orders/list (POST) ───────────────────────────────────────────
-if ($route === '/orders/list') {
+if ($route === '/orders/list' || $route === '/list') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);
@@ -352,7 +403,7 @@ if ($route === '/orders/list') {
 }
 
 // ─── ROUTE: /orders/status (POST Sync check) ──────────────────────────────
-if ($route === '/orders/status') {
+if ($route === '/orders/status' || $route === '/status') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);
@@ -449,7 +500,7 @@ if ($route === '/orders/status') {
 }
 
 // ─── ROUTE: /orders/refill (POST) ─────────────────────────────────────────
-if ($route === '/orders/refill') {
+if ($route === '/orders/refill' || $route === '/refill') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);

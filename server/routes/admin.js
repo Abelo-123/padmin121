@@ -76,19 +76,13 @@ router.post('/login', (req, res) => {
 router.get('/dashboard', async (req, res) => {
     try {
         const botId = getBotIdFromRequest(req);
-        let userWhere = '', orderWhere = '', depositWhere = '';
-        let params = [];
-        if (botId) {
-            userWhere = ' WHERE bot_id = ?';
-            orderWhere = ' WHERE (o.bot_id = ? OR o.bot_id = "" OR o.bot_id IS NULL)';
-            depositWhere = ' WHERE (d.bot_id = ? OR d.bot_id = "" OR d.bot_id IS NULL)';
-            params = [botId];
-        }
+        const depositWhere = botId ? " WHERE (d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)" : '';
+        const params = botId ? [botId] : [];
 
-        const [[{ totalUsers }]] = await pool.execute(`SELECT COUNT(*) as totalUsers FROM auth${userWhere}`, params);
-        const [[{ totalOrders }]] = await pool.execute(`SELECT COUNT(*) as totalOrders FROM orders${userWhere ? userWhere.replace('WHERE', 'WHERE') : ''}`, params);
-        const [[{ totalDeposits }]] = await pool.execute(`SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')${botId ? ' AND (bot_id = ? OR bot_id = "" OR bot_id IS NULL)' : ''}`, params);
-        const [[{ totalRevenue }]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')${botId ? ' AND (bot_id = ? OR bot_id = "" OR bot_id IS NULL)' : ''}`, params);
+        const [[{ totalUsers }]] = await pool.execute('SELECT COUNT(*) as totalUsers FROM auth');
+        const [[{ totalOrders }]] = await pool.execute('SELECT COUNT(*) as totalOrders FROM orders');
+        const [[{ totalDeposits }]] = await pool.execute(`SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')${botId ? " AND (bot_id = ? OR bot_id = '' OR bot_id IS NULL)" : ''}`, params);
+        const [[{ totalRevenue }]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')${botId ? " AND (bot_id = ? OR bot_id = '' OR bot_id IS NULL)" : ''}`, params);
 
         const [recentOrders] = await pool.execute(`
             SELECT o.*, 
@@ -96,10 +90,9 @@ router.get('/dashboard', async (req, res) => {
                    MAX(a.first_name) as first_name 
             FROM orders o 
             LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
-            ${orderWhere}
             GROUP BY o.id 
             ORDER BY o.created_at DESC, o.id DESC LIMIT 10
-        `, params);
+        `);
 
         const [rawRecentDeposits] = await pool.execute(`
             SELECT d.*, 
@@ -164,8 +157,9 @@ router.get('/users', async (req, res) => {
 
         const username = req.query.username || '';
         if (username) {
-            conditions.push('username LIKE ?');
-            params.push(`%${username}%`);
+            conditions.push('(username LIKE ? OR first_name LIKE ? OR last_name LIKE ? OR tg_id LIKE ?)');
+            const u = `%${username}%`;
+            params.push(u, u, u, u);
         }
 
         if (conditions.length > 0) {
@@ -303,15 +297,9 @@ router.get('/orders', async (req, res) => {
         const search = req.query.search || '';
         const status = req.query.status || '';
         const offset = (page - 1) * limit;
-        const botId = getBotIdFromRequest(req);
 
         let whereConditions = [];
         let params = [];
-
-        if (botId) {
-            whereConditions.push('(o.bot_id = ? OR o.bot_id = "" OR o.bot_id IS NULL)');
-            params.push(botId);
-        }
 
         if (search) {
             whereConditions.push('(o.user_id LIKE ? OR a.username LIKE ? OR a.first_name LIKE ? OR o.target_link LIKE ?)');
@@ -376,7 +364,7 @@ router.get('/deposits', async (req, res) => {
         let params = [];
 
         if (botId) {
-            whereConditions.push('(d.bot_id = ? OR d.bot_id = "" OR d.bot_id IS NULL)');
+            whereConditions.push("(d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)");
             params.push(botId);
         }
 
@@ -878,23 +866,19 @@ router.post('/settings', async (req, res) => {
                 [valStr]
             );
             await pool.execute(
-                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES ('rate_multiplier', '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                "INSERT INTO settings (setting_key, setting_value) VALUES ('rate_multiplier', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
                 [valStr, valStr]
             );
             await pool.execute(
-                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES ('min_rate_multiplier', '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                "INSERT INTO settings (setting_key, setting_value) VALUES ('min_rate_multiplier', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
                 [valStr, valStr]
             );
         }
 
-        // If no existing row was updated, insert rows for default bot_id ('') and '8958935808'
+        // If no existing row was updated, insert row
         if (updateRes.affectedRows === 0) {
             await pool.execute(
-                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, '', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
-                [key, valStr, valStr]
-            );
-            await pool.execute(
-                "INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (?, '8958935808', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                "INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?",
                 [key, valStr, valStr]
             );
         }

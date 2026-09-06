@@ -11,7 +11,6 @@
  */
 
 import fs from 'fs';
-import { writePromptDocumentation, syncPlatformConfig } from './generate_prompt_docs.js';
 import path from 'path';
 
 // ================================================================================
@@ -84,7 +83,6 @@ function generateFetchRenderAndDbScript(config) {
 import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
-import { writePromptDocumentation, syncLiveData } from './generate_prompt_docs.js';
 
 /**
  * AUTO-GENERATED DIAGNOSTIC & KNOWLEDGE TRACKER FOR: ${config.platformName}
@@ -348,14 +346,26 @@ async function inspectDatabase(dbConfig, targetServices = []) {
     console.log('\\nConnecting to MySQL Database...');
     console.log(\`Host: \${dbConfig.host}:\${dbConfig.port}, User: \${dbConfig.user}, DB: \${dbConfig.database}\`);
 
-    const connection = await mysql.createConnection({
-        host: dbConfig.host,
-        port: dbConfig.port,
-        user: dbConfig.user,
-        password: dbConfig.password,
-        database: dbConfig.database,
-        ssl: { rejectUnauthorized: false }
-    });
+    let connection;
+    try {
+        connection = await mysql.createConnection({
+            host: dbConfig.host,
+            port: dbConfig.port,
+            user: dbConfig.user,
+            password: dbConfig.password,
+            database: dbConfig.database
+        });
+    } catch (err) {
+        console.warn('⚠️ Connection without explicit SSL option failed, retrying with SSL fallback:', err.message);
+        connection = await mysql.createConnection({
+            host: dbConfig.host,
+            port: dbConfig.port,
+            user: dbConfig.user,
+            password: dbConfig.password,
+            database: dbConfig.database,
+            ssl: { rejectUnauthorized: false }
+        });
+    }
 
     console.log('✅ Connected to MySQL successfully!');
 
@@ -517,10 +527,18 @@ async function main() {
             })),
             envSyncAudit
         };
-        syncLiveData(liveSnapshot);
-
-        // Regenerate Prompt Documentation HTML with live platform data injected
-        writePromptDocumentation(PLATFORM_CONFIG, process.cwd(), liveSnapshot);
+        const promptDocsPath = path.join(process.cwd(), 'generate_prompt_docs.js');
+        if (fs.existsSync(promptDocsPath)) {
+            try {
+                const { writePromptDocumentation, syncLiveData } = await import('./generate_prompt_docs.js');
+                syncLiveData(liveSnapshot);
+                writePromptDocumentation(PLATFORM_CONFIG, process.cwd(), liveSnapshot);
+            } catch (err) {
+                console.warn('⚠️ Could not update prompt docs:', err.message);
+            }
+        } else {
+            console.warn('⚠️ generate_prompt_docs.js not found — skipping live prompt docs update.');
+        }
 
     } catch (err) {
         console.error('❌ Execution failed:', err);
@@ -534,7 +552,7 @@ main();
 // ================================================================================
 // 🚀 STEP 3: INITIALIZE PLATFORM FILES & ANTIGRAVITY KI FOLDER
 // ================================================================================
-function bootstrapPlatform(config) {
+async function bootstrapPlatform(config) {
     console.log(`=======================================================`);
     console.log(`🚀 INITIALIZING ARCHITECT FOR PLATFORM: ${config.platformName}`);
     console.log(`=======================================================`);
@@ -595,13 +613,16 @@ function bootstrapPlatform(config) {
     // Sync PLATFORM_CONFIG into generate_prompt_docs.js (updates EMBEDDED_CONFIG block)
     const promptDocsPath = path.join(cwd, 'generate_prompt_docs.js');
     if (fs.existsSync(promptDocsPath)) {
-        syncPlatformConfig(config, promptDocsPath);
+        try {
+            const { writePromptDocumentation, syncPlatformConfig } = await import('./generate_prompt_docs.js');
+            syncPlatformConfig(config, promptDocsPath);
+            writePromptDocumentation(config, cwd);
+        } catch (err) {
+            console.warn('⚠️  Failed to execute generate_prompt_docs.js:', err.message);
+        }
     } else {
-        console.warn('⚠️  generate_prompt_docs.js not found in cwd — skipping config sync. Copy it here first.');
+        console.warn('⚠️  generate_prompt_docs.js not found in cwd — skipping prompt docs sync/generation.');
     }
-
-    // Generate Prompt Documentation HTML (bootstrap version with config but no live DB data yet)
-    writePromptDocumentation(config, cwd);
 
     console.log(`\n=======================================================`);
     console.log(`🎉 ARCHITECT BOOTSTRAP COMPLETE!`);

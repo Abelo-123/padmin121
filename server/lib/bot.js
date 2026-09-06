@@ -11,8 +11,16 @@
  * @param {import('express').Request} req
  * @returns {string|null} bot_id string if found, otherwise null
  */
+const DEFAULT_BOT_ID = (process.env.BOT_ID || process.env.PRIMARY_BOT_ID || '8958935808').trim();
+
+/**
+ * Extracts bot_id from incoming Express request with automatic single-bot fallback.
+ *
+ * @param {import('express').Request} req
+ * @returns {string} bot_id string
+ */
 export function getBotIdFromRequest(req) {
-    if (!req) return null;
+    if (!req) return DEFAULT_BOT_ID;
 
     // 1. Check HTTP Headers sent by Telegram SDK client
     const headerBotId = req.headers['x-telegram-bot-id'] || req.headers['x-bot-id'] || req.headers['bot-id'];
@@ -61,20 +69,15 @@ export function getBotIdFromRequest(req) {
         }
     }
 
-    // NO fallback or default used! Return null if missing.
-    return null;
+    // Single-bot fallback to primary bot ID
+    return DEFAULT_BOT_ID;
 }
 
 /**
- * Express middleware to enforce presence of bot_id from Telegram SDK request.
+ * Express middleware to enforce presence of bot_id, falling back to DEFAULT_BOT_ID.
  */
 export function requireBotId(req, res, next) {
-    const botId = getBotIdFromRequest(req);
-    if (!botId) {
-        return res.status(400).json({
-            error: 'Missing required bot_id in Telegram SDK request'
-        });
-    }
+    const botId = getBotIdFromRequest(req) || DEFAULT_BOT_ID;
     req.botId = botId;
     next();
 }

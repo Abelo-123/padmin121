@@ -69,22 +69,7 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Automatically attach the bot_id used for DB queries to every JSON response
-app.use((req, res, next) => {
-    const originalJson = res.json;
-    res.json = function (data) {
-        const botId = req.botId || getBotIdFromRequest(req);
-        if (data && typeof data === 'object') {
-            if (!Array.isArray(data)) {
-                if (botId && data.bot_id === undefined) {
-                    data.bot_id = botId;
-                }
-            }
-        }
-        return originalJson.call(this, data);
-    };
-    next();
-});
+
 
 // Healthcheck
 app.get('/api/health', (req, res) => {
@@ -104,6 +89,10 @@ app.use('/api/deposits', getDepositsRouter);
 app.use('/api/balance', getBalanceRouter);
 app.use('/api/services', getServicesRouter);
 app.use('/api/orders', ordersRouter);
+app.use('/api/place', ordersRouter);
+app.use('/api/list', ordersRouter);
+app.use('/api/status', ordersRouter);
+app.use('/api/refill', ordersRouter);
 app.use('/api/app', appRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/categories', getCategoriesRouter);

@@ -1,17 +1,19 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getTelegramUserId } from '../lib/auth.js';
+import { getTelegramUserId, getAuthUserIdFromRequest } from '../lib/auth.js';
 import { notifyNewOrder } from '../lib/notify.js';
 import { getBotIdFromRequest } from '../lib/bot.js';
 
 const router = Router();
 
-// placeOrder: POST /api/orders/place
-router.post('/place', async (req, res) => {
+// placeOrder: POST /api/orders/place or /api/place
+router.post(['/place', '/'], async (req, res, next) => {
+    // If request path is root of router and not /place, let express match next if route is /list or /status
+    if (req.path === '/' && req.baseUrl !== '/api/place') return next();
     try {
-        const { service, link, quantity, initData, answer_number, comments } = req.body;
+        const { service, link, quantity, answer_number, comments } = req.body;
         
-        const tgId = getTelegramUserId(initData);
+        const tgId = getAuthUserIdFromRequest(req);
         if (!tgId) {
             return res.status(401).json({ success: false, error: 'User not authenticated' });
         }
@@ -89,12 +91,11 @@ router.post('/place', async (req, res) => {
             const newBalanceStr = newBalRows[0].balance;
 
             // 6. Insert Order into DB
-            const botId = getBotIdFromRequest(req);
             const [insertRes] = await conn.execute(
                 `INSERT INTO orders 
-                 (user_id, bot_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
-                [tgId, botId, service, link, quantity, providerOrderId, totalCostEtb]
+                 (user_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
+                 VALUES (?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+                [tgId, service, link, quantity, providerOrderId, totalCostEtb]
             );
 
             // 7. Log Transaction
@@ -132,9 +133,9 @@ router.post('/place', async (req, res) => {
 });
 
 // getOrders
-router.post('/list', async (req, res) => {
-    const { initData } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/list', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/list') return next();
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
@@ -150,9 +151,9 @@ router.post('/list', async (req, res) => {
 });
 
 // checkOrderStatus
-router.post('/status', async (req, res) => {
-    const { initData } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/status', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/status') return next();
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
@@ -189,9 +190,10 @@ router.post('/status', async (req, res) => {
 });
 
 // requestRefill
-router.post('/refill', async (req, res) => {
-    const { initData, order_id } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/refill', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/refill') return next();
+    const { order_id } = req.body;
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {

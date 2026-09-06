@@ -64,7 +64,14 @@ if (strpos($route, '/admin/') === 0 || $route === '/admin') {
     require_once __DIR__ . '/routes/app.php';
 } elseif ($route === '/services' || $route === '/categories' || strpos($route, '/services/') === 0) {
     require_once __DIR__ . '/routes/services.php';
-} elseif (strpos($route, '/orders/') === 0 || $route === '/orders') {
+} elseif (
+    strpos($route, '/orders/') === 0 || 
+    $route === '/orders' || 
+    $route === '/place' || 
+    $route === '/list' || 
+    $route === '/status' || 
+    $route === '/refill'
+) {
     require_once __DIR__ . '/routes/orders.php';
 } elseif (
     $route === '/deposit' || 

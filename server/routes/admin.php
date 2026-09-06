@@ -405,12 +405,8 @@ if ($route === '/admin/settings') {
             $stmt->execute(['key' => $key, 'value' => $value]);
 
             if ($stmt->rowCount() === 0) {
-                $stmtIns = $pdo->prepare("INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, '', :value) ON DUPLICATE KEY UPDATE setting_value = :value");
+                $stmtIns = $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (:key, :value) ON DUPLICATE KEY UPDATE setting_value = :value');
                 $stmtIns->execute(['key' => $key, 'value' => $value]);
-                if (!empty($botId)) {
-                    $stmtIns2 = $pdo->prepare("INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, :bot_id, :value) ON DUPLICATE KEY UPDATE setting_value = :value");
-                    $stmtIns2->execute(['key' => $key, 'bot_id' => $botId, 'value' => $value]);
-                }
             }
 
             echo json_encode(['success' => true]);
