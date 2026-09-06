@@ -79,7 +79,7 @@ router.get('/dashboard', async (req, res) => {
         let userWhere = '', orderWhere = '', depositWhere = '';
         let params = [];
         if (botId) {
-            userWhere = ' WHERE bot_id = ?';
+            userWhere = ' WHERE (bot_id = ? OR bot_id = "" OR bot_id IS NULL)';
             orderWhere = ' WHERE (o.bot_id = ? OR o.bot_id = "" OR o.bot_id IS NULL)';
             depositWhere = ' WHERE (d.bot_id = ? OR d.bot_id = "" OR d.bot_id IS NULL)';
             params = [botId];
