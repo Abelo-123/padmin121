@@ -209,6 +209,16 @@ export async function updateDepositStatus(
   });
 }
 
+export async function resolveDeposit(
+  depositId: number,
+  action: 'completed' | 'failed'
+): Promise<{ success: boolean; status?: string; new_balance?: number; message?: string }> {
+  return adminFetch('/admin/deposits/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ deposit_id: depositId, action }),
+  });
+}
+
 // ─── Settings ───────────────────────────────────────────────────
 
 export interface AdminSettings {
