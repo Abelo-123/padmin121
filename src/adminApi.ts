@@ -213,10 +213,9 @@ export async function resolveDeposit(
   depositId: number,
   action: 'completed' | 'failed'
 ): Promise<{ success: boolean; status?: string; new_balance?: number; message?: string }> {
-  return adminFetch('/admin/deposits/resolve', {
-    method: 'POST',
-    body: JSON.stringify({ deposit_id: depositId, action }),
-  });
+  const status = action === 'completed' ? 'completed' : 'failed';
+  const updateBalance = action === 'completed';
+  return updateDepositStatus(depositId, status, updateBalance);
 }
 
 // ─── Settings ───────────────────────────────────────────────────
