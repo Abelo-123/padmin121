@@ -366,9 +366,8 @@ if ($route === '/admin/deposits' && $method === 'GET') {
 if ($route === '/admin/settings') {
     if ($method === 'GET') {
         try {
-            $botId = isset($_ENV['BOT_ID']) ? $_ENV['BOT_ID'] : (isset($GLOBALS['adminBotId']) ? $GLOBALS['adminBotId'] : '8958935808');
-            $stmt = $pdo->prepare('SELECT setting_key, setting_value FROM settings WHERE bot_id = :botId OR bot_id = "" OR bot_id IS NULL');
-            $stmt->execute(['botId' => $botId]);
+            $stmt = $pdo->prepare('SELECT setting_key, setting_value FROM settings');
+            $stmt->execute();
             $rows = $stmt->fetchAll();
             $settings = [];
             foreach ($rows as $r) {
@@ -393,7 +392,6 @@ if ($route === '/admin/settings') {
         try {
             $key = isset($requestData['key']) ? $requestData['key'] : null;
             $value = isset($requestData['value']) ? $requestData['value'] : '';
-            $botId = isset($_ENV['BOT_ID']) ? $_ENV['BOT_ID'] : (isset($GLOBALS['adminBotId']) ? $GLOBALS['adminBotId'] : '8958935808');
 
             if (empty($key)) {
                 http_response_code(400);
@@ -401,8 +399,8 @@ if ($route === '/admin/settings') {
                 exit;
             }
 
-            $stmt = $pdo->prepare('INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, :bot_id, :value) ON DUPLICATE KEY UPDATE setting_value = :value');
-            $stmt->execute(['key' => $key, 'bot_id' => $botId, 'value' => $value]);
+            $stmt = $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (:key, :value) ON DUPLICATE KEY UPDATE setting_value = :value');
+            $stmt->execute(['key' => $key, 'value' => $value]);
 
             echo json_encode(['success' => true]);
         } catch (Exception $e) {
