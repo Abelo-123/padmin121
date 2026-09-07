@@ -139,6 +139,7 @@ if ($route === '/admin/users/balance' && $method === 'POST') {
     try {
         $tgId = isset($requestData['tg_id']) ? $requestData['tg_id'] : null;
         $amount = isset($requestData['amount']) ? (float)$requestData['amount'] : null;
+        $mode = isset($requestData['mode']) ? $requestData['mode'] : 'adjust';
 
         if (empty($tgId) || $amount === null) {
             http_response_code(400);
@@ -148,32 +149,50 @@ if ($route === '/admin/users/balance' && $method === 'POST') {
 
         $pdo->beginTransaction();
 
-        $stmt = $pdo->prepare('UPDATE auth SET balance = balance + :amount WHERE tg_id = :tg_id');
-        $stmt->execute(['amount' => $amount, 'tg_id' => $tgId]);
-
-        $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id');
+        $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id LIMIT 1');
         $stmt->execute(['tg_id' => $tgId]);
-        $user = $stmt->fetch();
+        $existing = $stmt->fetch();
 
-        if (!$user) {
+        if (!$existing) {
             $pdo->rollBack();
             http_response_code(404);
             echo json_encode(['error' => 'User not found']);
             exit;
         }
 
-        $newBalance = (float)$user['balance'];
+        $currentBal = (float)$existing['balance'];
+        $newBal = 0.0;
+        $diff = 0.0;
+        $desc = 'Admin balance adjustment';
+
+        if ($mode === 'set') {
+            $newBal = $amount;
+            $diff = $newBal - $currentBal;
+            $desc = 'Admin set balance directly to ' . number_format($newBal, 2) . ' ETB';
+            $stmt = $pdo->prepare('UPDATE auth SET balance = :balance WHERE tg_id = :tg_id');
+            $stmt->execute(['balance' => $newBal, 'tg_id' => $tgId]);
+        } else {
+            $diff = $amount;
+            $stmt = $pdo->prepare('UPDATE auth SET balance = balance + :amount WHERE tg_id = :tg_id');
+            $stmt->execute(['amount' => $diff, 'tg_id' => $tgId]);
+            $stmt = $pdo->prepare('SELECT balance FROM auth WHERE tg_id = :tg_id LIMIT 1');
+            $stmt->execute(['tg_id' => $tgId]);
+            $updated = $stmt->fetch();
+            $newBal = (float)$updated['balance'];
+            $desc = $diff >= 0 ? 'Admin added ' . number_format($diff, 2) . ' ETB' : 'Admin deducted ' . number_format(abs($diff), 2) . ' ETB';
+        }
 
         // Log transaction
+        $txType = $diff >= 0 ? 'bonus' : 'refund';
         $stmt = $pdo->prepare("
             INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, description, created_at)
-            VALUES (:tg_id, 'admin_adjustment', :amount, :balance_after, 'admin', 'Admin balance adjustment', NOW())
+            VALUES (:tg_id, :type, :amount, :balance_after, 'admin', :desc, NOW())
         ");
-        $stmt->execute(['tg_id' => $tgId, 'amount' => $amount, 'balance_after' => $newBalance]);
+        $stmt->execute(['tg_id' => $tgId, 'type' => $txType, 'amount' => $diff, 'balance_after' => $newBal, 'desc' => $desc]);
 
         $pdo->commit();
 
-        echo json_encode(['success' => true, 'newBalance' => $newBalance]);
+        echo json_encode(['success' => true, 'newBalance' => $newBal]);
     } catch (Exception $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         http_response_code(500);
@@ -347,9 +366,8 @@ if ($route === '/admin/deposits' && $method === 'GET') {
 if ($route === '/admin/settings') {
     if ($method === 'GET') {
         try {
-            $botId = isset($_ENV['BOT_ID']) ? $_ENV['BOT_ID'] : (isset($GLOBALS['adminBotId']) ? $GLOBALS['adminBotId'] : '8958935808');
-            $stmt = $pdo->prepare('SELECT setting_key, setting_value FROM settings WHERE bot_id = :botId OR bot_id = "" OR bot_id IS NULL');
-            $stmt->execute(['botId' => $botId]);
+            $stmt = $pdo->prepare('SELECT setting_key, setting_value FROM settings');
+            $stmt->execute();
             $rows = $stmt->fetchAll();
             $settings = [];
             foreach ($rows as $r) {
@@ -374,7 +392,6 @@ if ($route === '/admin/settings') {
         try {
             $key = isset($requestData['key']) ? $requestData['key'] : null;
             $value = isset($requestData['value']) ? $requestData['value'] : '';
-            $botId = isset($_ENV['BOT_ID']) ? $_ENV['BOT_ID'] : (isset($GLOBALS['adminBotId']) ? $GLOBALS['adminBotId'] : '8958935808');
 
             if (empty($key)) {
                 http_response_code(400);
@@ -382,8 +399,8 @@ if ($route === '/admin/settings') {
                 exit;
             }
 
-            $stmt = $pdo->prepare('INSERT INTO settings (setting_key, bot_id, setting_value) VALUES (:key, :bot_id, :value) ON DUPLICATE KEY UPDATE setting_value = :value');
-            $stmt->execute(['key' => $key, 'bot_id' => $botId, 'value' => $value]);
+            $stmt = $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (:key, :value) ON DUPLICATE KEY UPDATE setting_value = :value');
+            $stmt->execute(['key' => $key, 'value' => $value]);
 
             echo json_encode(['success' => true]);
         } catch (Exception $e) {

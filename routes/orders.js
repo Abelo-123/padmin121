@@ -91,12 +91,11 @@ router.post(['/place', '/'], async (req, res, next) => {
             const newBalanceStr = newBalRows[0].balance;
 
             // 6. Insert Order into DB
-            const botId = getBotIdFromRequest(req);
             const [insertRes] = await conn.execute(
                 `INSERT INTO orders 
-                 (user_id, bot_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
-                [tgId, botId, service, link, quantity, providerOrderId, totalCostEtb]
+                 (user_id, service_id, target_link, quantity, provider_order_id, cost, status, created_at) 
+                 VALUES (?, ?, ?, ?, ?, ?, 'pending', NOW())`,
+                [tgId, service, link, quantity, providerOrderId, totalCostEtb]
             );
 
             // 7. Log Transaction
