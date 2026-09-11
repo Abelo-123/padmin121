@@ -574,7 +574,7 @@ router.get('/reseller/withdrawal-requests', async (req, res) => {
             const primoraUrl = process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com';
             const syncApiKey = process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf';
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4000);
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
             const pRes = await fetch(`${primoraUrl}/api/admin/reseller/withdrawal-history?key=${syncApiKey}`, {
                 headers: { 'x-api-key': syncApiKey },
                 signal: controller.signal
@@ -770,7 +770,7 @@ router.get('/reseller/list-balances', async (req, res) => {
     for (const reseller of resellers) {
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 5000);
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
@@ -834,6 +834,153 @@ router.post('/settings', async (req, res) => {
     } catch (err) {
         console.error('[admin/settings]', err);
         return res.status(500).json({ error: 'Failed to update setting' });
+    }
+});
+
+// ─── Holidays & Calendar ──────────────────────────────────────────
+router.get('/holidays', async (req, res) => {
+    try {
+        const [rows] = await pool.execute(
+            'SELECT * FROM holidays ORDER BY start_date ASC, id DESC'
+        );
+        return res.json({ success: true, holidays: rows });
+    } catch (err) {
+        console.error('[admin/holidays GET]', err);
+        return res.status(500).json({ error: 'Failed to load holidays' });
+    }
+});
+
+router.post('/holidays', async (req, res) => {
+    try {
+        const { id, name, discount_percent, status = 'inactive', start_date, end_date, category = 'custom', is_recurring = 1, description = '' } = req.body;
+        if (!name || discount_percent === undefined) {
+            return res.status(400).json({ error: 'name and discount_percent are required' });
+        }
+
+        const disc = parseInt(discount_percent, 10) || 0;
+        const recurring = is_recurring ? 1 : 0;
+
+        if (id) {
+            await pool.execute(
+                `UPDATE holidays 
+                 SET name = ?, discount_percent = ?, status = ?, start_date = ?, end_date = ?, category = ?, is_recurring = ?, description = ? 
+                 WHERE id = ?`,
+                [name, disc, status, start_date || null, end_date || null, category, recurring, description, id]
+            );
+        } else {
+            await pool.execute(
+                `INSERT INTO holidays (name, discount_percent, status, start_date, end_date, category, is_recurring, description) 
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [name, disc, status, start_date || null, end_date || null, category, recurring, description]
+            );
+        }
+
+        // If status is active, sync settings table so user pricing updates immediately
+        if (status === 'active') {
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['discount_percent', String(disc), String(disc)]
+            );
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['holiday_name', name, name]
+            );
+        }
+
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/holidays POST]', err);
+        return res.status(500).json({ error: 'Failed to save holiday: ' + err.message });
+    }
+});
+
+router.delete('/holidays/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        await pool.execute('DELETE FROM holidays WHERE id = ?', [id]);
+        return res.json({ success: true });
+    } catch (err) {
+        console.error('[admin/holidays DELETE]', err);
+        return res.status(500).json({ error: 'Failed to delete holiday' });
+    }
+});
+
+router.post('/holidays/:id/toggle', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const [rows] = await pool.execute('SELECT * FROM holidays WHERE id = ?', [id]);
+        if (!rows.length) return res.status(404).json({ error: 'Holiday not found' });
+
+        const holiday = rows[0];
+        const newStatus = holiday.status === 'active' ? 'inactive' : 'active';
+
+        await pool.execute('UPDATE holidays SET status = ? WHERE id = ?', [newStatus, id]);
+
+        if (newStatus === 'active') {
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['discount_percent', String(holiday.discount_percent), String(holiday.discount_percent)]
+            );
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['holiday_name', holiday.name, holiday.name]
+            );
+        } else {
+            // Revert discount in settings if turning off active holiday
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['discount_percent', '0', '0']
+            );
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['holiday_name', '', '']
+            );
+        }
+
+        return res.json({ success: true, status: newStatus });
+    } catch (err) {
+        console.error('[admin/holidays toggle]', err);
+        return res.status(500).json({ error: 'Failed to toggle holiday status' });
+    }
+});
+
+router.post('/holidays/seed-presets', async (req, res) => {
+    try {
+        const presets = [
+            // Ethiopian Holidays
+            { name: "Enkutatash (Ethiopian New Year 🌼)", discount_percent: 15, category: 'ethiopian', start_date: '2026-09-11', end_date: '2026-09-13', description: "Ethiopian New Year Celebration Promo" },
+            { name: "Meskel (Finding of True Cross ✝️)", discount_percent: 15, category: 'ethiopian', start_date: '2026-09-27', end_date: '2026-09-28', description: "Meskel Festival Discount" },
+            { name: "Ethiopian Christmas (Gena 🎄)", discount_percent: 20, category: 'ethiopian', start_date: '2027-01-07', end_date: '2027-01-08', description: "Gena Holiday Super Special" },
+            { name: "Timket (Epiphany 🌊)", discount_percent: 15, category: 'ethiopian', start_date: '2027-01-19', end_date: '2027-01-20', description: "Timket Celebration Discount" },
+            { name: "Adwa Victory Day ⚔️", discount_percent: 10, category: 'ethiopian', start_date: '2027-03-02', end_date: '2027-03-02', description: "Adwa Victory Commemoration" },
+            { name: "Fasika (Ethiopian Easter 🐣)", discount_percent: 15, category: 'ethiopian', start_date: '2027-05-02', end_date: '2027-05-03', description: "Fasika Easter Discount" },
+            { name: "Eid al-Fitr 🌙", discount_percent: 15, category: 'ethiopian', start_date: '2027-03-10', end_date: '2027-03-11', description: "Eid Mubarak Discount" },
+            // International Holidays
+            { name: "Global New Year 🎆", discount_percent: 15, category: 'international', start_date: '2027-01-01', end_date: '2027-01-02', description: "Happy New Year Celebration" },
+            { name: "Valentine's Day Sale 💕", discount_percent: 15, category: 'international', start_date: '2027-02-14', end_date: '2027-02-15', description: "Valentine's Special Promo" },
+            { name: "International Women's Day 💐", discount_percent: 10, category: 'international', start_date: '2027-03-08', end_date: '2027-03-08', description: "Women's Day Special" },
+            { name: "Halloween Spooktacular 🎃", discount_percent: 15, category: 'international', start_date: '2026-10-31', end_date: '2026-11-01', description: "Halloween Discount Event" },
+            { name: "Black Friday Super Sale 🏷️", discount_percent: 25, category: 'international', start_date: '2026-11-27', end_date: '2026-11-30', description: "Biggest Discount of the Year!" },
+            { name: "Christmas Sale 🎁", discount_percent: 20, category: 'international', start_date: '2026-12-24', end_date: '2026-12-26', description: "Merry Christmas Special Promo" }
+        ];
+
+        let count = 0;
+        for (const item of presets) {
+            const [existing] = await pool.execute('SELECT id FROM holidays WHERE name = ?', [item.name]);
+            if (existing.length === 0) {
+                await pool.execute(
+                    `INSERT INTO holidays (name, discount_percent, status, start_date, end_date, category, is_recurring, description) 
+                     VALUES (?, ?, 'inactive', ?, ?, ?, 1, ?)`,
+                    [item.name, item.discount_percent, item.start_date, item.end_date, item.category, item.description]
+                );
+                count++;
+            }
+        }
+
+        return res.json({ success: true, added: count, message: `Successfully seeded ${count} holiday presets!` });
+    } catch (err) {
+        console.error('[admin/holidays seed-presets]', err);
+        return res.status(500).json({ error: 'Failed to seed presets: ' + err.message });
     }
 });
 

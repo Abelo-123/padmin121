@@ -519,3 +519,35 @@ export async function markWithdrawalSent(id: number): Promise<{ success: boolean
     body: JSON.stringify({ id }),
   });
 }
+
+// ─── Holidays & Calendar API ──────────────────────────────────────
+import type { Holiday } from './types';
+
+export async function getHolidays(): Promise<{ success: boolean; holidays: Holiday[] }> {
+  return adminFetch<{ success: boolean; holidays: Holiday[] }>('/admin/holidays');
+}
+
+export async function saveHoliday(holiday: Partial<Holiday>): Promise<{ success: boolean }> {
+  return adminFetch<{ success: boolean }>('/admin/holidays', {
+    method: 'POST',
+    body: JSON.stringify(holiday),
+  });
+}
+
+export async function deleteHoliday(id: number): Promise<{ success: boolean }> {
+  return adminFetch<{ success: boolean }>(`/admin/holidays/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function toggleHolidayStatus(id: number): Promise<{ success: boolean; status: 'active' | 'inactive' }> {
+  return adminFetch<{ success: boolean; status: 'active' | 'inactive' }>(`/admin/holidays/${id}/toggle`, {
+    method: 'POST',
+  });
+}
+
+export async function seedHolidayPresets(): Promise<{ success: boolean; added: number; message: string }> {
+  return adminFetch<{ success: boolean; added: number; message: string }>('/admin/holidays/seed-presets', {
+    method: 'POST',
+  });
+}

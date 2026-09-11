@@ -50,6 +50,27 @@ const app = express();
                 await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT');
                 console.log('[Startup] Checked/Added custom_description column to service_custom table');
             } catch (e) {}
+
+            // Ensure holidays table exists and has all necessary fields
+            await conn.execute(`
+                CREATE TABLE IF NOT EXISTS holidays (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(255) NOT NULL,
+                    discount_percent INT DEFAULT 0,
+                    status VARCHAR(50) DEFAULT 'inactive',
+                    start_date DATE DEFAULT NULL,
+                    end_date DATE DEFAULT NULL,
+                    category VARCHAR(50) DEFAULT 'custom',
+                    is_recurring TINYINT DEFAULT 1,
+                    description TEXT DEFAULT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    KEY idx_holidays_status (status)
+                )
+            `);
+            try { await conn.execute("ALTER TABLE holidays ADD COLUMN category VARCHAR(50) DEFAULT 'custom'"); } catch (e) {}
+            try { await conn.execute("ALTER TABLE holidays ADD COLUMN is_recurring TINYINT DEFAULT 1"); } catch (e) {}
+            try { await conn.execute("ALTER TABLE holidays ADD COLUMN description TEXT DEFAULT NULL"); } catch (e) {}
+            console.log('[Startup] Checked/Created holidays table and columns');
         } finally {
             conn.release();
         }

@@ -84,6 +84,10 @@ export interface Holiday {
     status: 'active' | 'inactive';
     start_date: string;
     end_date: string;
+    category?: 'ethiopian' | 'international' | 'custom';
+    is_recurring?: boolean | number;
+    description?: string;
+    created_at?: string;
 }
 
 export type SocialPlatform =
