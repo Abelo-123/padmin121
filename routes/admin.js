@@ -851,7 +851,7 @@ router.post('/reseller/update-balances', async (req, res) => {
                 id: 'primore',
                 name: 'Primora Admin',
                 url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
-                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf'
+                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '1ab105b132d1426faf94ad6e4eb64e35'
             }
         ];
         const target = resellers.find(r => r.id === reseller_id);
