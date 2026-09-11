@@ -732,7 +732,7 @@ router.get('/reseller/withdrawal-requests', async (req, res) => {
             const primoraUrl = process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com';
             const syncApiKey = process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf';
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4000);
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
             const pRes = await fetch(`${primoraUrl}/api/admin/reseller/withdrawal-history?key=${syncApiKey}`, {
                 headers: { 'x-api-key': syncApiKey },
                 signal: controller.signal
@@ -928,7 +928,7 @@ router.get('/reseller/list-balances', async (req, res) => {
     for (const reseller of resellers) {
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 5000);
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
