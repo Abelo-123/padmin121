@@ -766,8 +766,22 @@ router.get('/reseller/list-balances', async (req, res) => {
         }
     ];
 
+    // Fetch local settings overrides if any
+    let localSettings = {};
+    try {
+        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE "reseller_%"');
+        rows.forEach(r => { localSettings[r.setting_key] = r.setting_value; });
+    } catch (e) {}
+
     const results = [];
     for (const reseller of resellers) {
+        let resBalance = localSettings[`reseller_balance_${reseller.id}`] !== undefined 
+            ? parseFloat(localSettings[`reseller_balance_${reseller.id}`]) 
+            : undefined;
+        let totDeposit = localSettings[`reseller_total_deposit_${reseller.id}`] !== undefined 
+            ? parseFloat(localSettings[`reseller_total_deposit_${reseller.id}`]) 
+            : undefined;
+
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 30000);
@@ -781,19 +795,94 @@ router.get('/reseller/list-balances', async (req, res) => {
                 results.push({
                     id: reseller.id,
                     name: reseller.name,
-                    reseller_balance: data.reseller_balance || 0,
-                    total_deposit: data.total_deposit || 0,
+                    reseller_balance: resBalance !== undefined ? resBalance : (data.reseller_balance || 0),
+                    total_deposit: totDeposit !== undefined ? totDeposit : (data.total_deposit || 0),
                     online: true,
                 });
             } else {
-                results.push({ id: reseller.id, name: reseller.name, online: false, error: `HTTP ${r.status}` });
+                results.push({
+                    id: reseller.id,
+                    name: reseller.name,
+                    reseller_balance: resBalance || 0,
+                    total_deposit: totDeposit || 0,
+                    online: resBalance !== undefined,
+                    error: `HTTP ${r.status}`
+                });
             }
         } catch (e) {
-            results.push({ id: reseller.id, name: reseller.name, online: false, error: e.message });
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: resBalance || 0,
+                total_deposit: totDeposit || 0,
+                online: resBalance !== undefined,
+                error: e.message
+            });
         }
     }
 
     return res.json({ success: true, resellers: results });
+});
+
+// POST /reseller/update-balances — Update reseller balance & total deposit
+router.post('/reseller/update-balances', async (req, res) => {
+    try {
+        const { reseller_id, reseller_balance, total_deposit } = req.body;
+        if (!reseller_id) {
+            return res.status(400).json({ error: 'reseller_id is required' });
+        }
+
+        const balNum = parseFloat(reseller_balance) || 0;
+        const depNum = parseFloat(total_deposit) || 0;
+
+        // 1. Save local overrides in settings table
+        await pool.execute(
+            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [`reseller_balance_${reseller_id}`, balNum.toFixed(2), balNum.toFixed(2)]
+        );
+        await pool.execute(
+            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+            [`reseller_total_deposit_${reseller_id}`, depNum.toFixed(2), depNum.toFixed(2)]
+        );
+
+        // 2. Also push update to remote reseller panel (e.g. Primora) if configured
+        const resellers = [
+            {
+                id: 'primore',
+                name: 'Primora Admin',
+                url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf'
+            }
+        ];
+        const target = resellers.find(r => r.id === reseller_id);
+        let remoteUpdated = false;
+        if (target) {
+            try {
+                const r = await fetch(`${target.url}/api/admin/reseller/deposit/update-status?key=${target.apiKey}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-api-key': target.apiKey
+                    },
+                    body: JSON.stringify({ reseller_balance: balNum, total_deposit: depNum })
+                });
+                if (r.ok) remoteUpdated = true;
+            } catch (e) {
+                console.error('[reseller/update-balances] Remote push error:', e.message);
+            }
+        }
+
+        return res.json({
+            success: true,
+            message: 'Reseller amounts updated successfully',
+            reseller_balance: balNum,
+            total_deposit: depNum,
+            remoteUpdated
+        });
+    } catch (err) {
+        console.error('[reseller/update-balances]', err);
+        return res.status(500).json({ error: 'Failed to update reseller balance: ' + err.message });
+    }
 });
 
 

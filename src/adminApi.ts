@@ -520,6 +520,21 @@ export async function markWithdrawalSent(id: number): Promise<{ success: boolean
   });
 }
 
+export async function updateResellerBalance(
+  resellerId: string,
+  resellerBalance: number,
+  totalDeposit: number
+): Promise<{ success: boolean; message?: string }> {
+  return adminFetch<{ success: boolean; message?: string }>('/admin/reseller/update-balances', {
+    method: 'POST',
+    body: JSON.stringify({
+      reseller_id: resellerId,
+      reseller_balance: resellerBalance,
+      total_deposit: totalDeposit
+    }),
+  });
+}
+
 // ─── Holidays & Calendar API ──────────────────────────────────────
 import type { Holiday } from './types';
 
