@@ -33,6 +33,17 @@ router.get('/settings', async (req, res) => {
             }
         });
 
+        // Always ensure active holiday from holidays table takes precedence if active
+        try {
+            const [activeHolidays] = await pool.execute('SELECT name, discount_percent FROM holidays WHERE status = "active" LIMIT 1');
+            if (activeHolidays.length > 0) {
+                settings.discountPercent = parseFloat(activeHolidays[0].discount_percent) || settings.discountPercent || 0;
+                settings.holidayName = activeHolidays[0].name || settings.holidayName || '';
+            }
+        } catch (hErr) {
+            // ignore if holidays table query fails
+        }
+
         return res.json(settings);
     } catch (err) {
         console.error(err);
