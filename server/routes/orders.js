@@ -52,7 +52,25 @@ router.post(['/place', '/'], async (req, res, next) => {
             // Calculate cost
             const unitRateUsd = parseFloat(serviceData.rate);
             const totalCostUsd = unitRateUsd * (quantity / 1000);
-            const totalCostEtb = totalCostUsd * rateMultiplier;
+            let totalCostEtb = totalCostUsd * rateMultiplier;
+
+            // Apply active holiday discount if active
+            let discountPercent = 0;
+            try {
+                const [activeHolidays] = await conn.execute("SELECT discount_percent FROM holidays WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+                if (activeHolidays.length > 0) {
+                    discountPercent = parseFloat(activeHolidays[0].discount_percent) || 0;
+                } else {
+                    const [discRows] = await conn.execute('SELECT setting_value FROM settings WHERE setting_key = "discount_percent"');
+                    if (discRows.length > 0) discountPercent = parseFloat(discRows[0].setting_value) || 0;
+                }
+            } catch (hErr) {
+                console.error('[place_order] Holiday discount calculation notice:', hErr.message);
+            }
+
+            if (discountPercent > 0) {
+                totalCostEtb = totalCostEtb * (1 - (discountPercent / 100));
+            }
 
             if (parseFloat(user.balance) < totalCostEtb) {
                 await conn.rollback();

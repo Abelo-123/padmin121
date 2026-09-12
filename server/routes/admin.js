@@ -976,31 +976,40 @@ router.get('/holidays', async (req, res) => {
 
 router.post('/holidays', async (req, res) => {
     try {
-        const { id, name, discount_percent, status = 'inactive', start_date, end_date, category = 'custom', is_recurring = 1, description = '' } = req.body;
+        const { id, name, discount_percent, status: reqStatus, start_date, end_date, category = 'custom', is_recurring = 1, description = '' } = req.body;
         if (!name || discount_percent === undefined) {
             return res.status(400).json({ error: 'name and discount_percent are required' });
         }
 
         const disc = parseInt(discount_percent, 10) || 0;
         const recurring = is_recurring ? 1 : 0;
+        let finalStatus = reqStatus || 'inactive';
 
         if (id) {
+            // Preserve existing status if status was not explicitly passed
+            if (!reqStatus) {
+                const [existing] = await pool.execute('SELECT status FROM holidays WHERE id = ?', [id]);
+                if (existing.length > 0) finalStatus = existing[0].status;
+            }
+
             await pool.execute(
                 `UPDATE holidays 
                  SET name = ?, discount_percent = ?, status = ?, start_date = ?, end_date = ?, category = ?, is_recurring = ?, description = ? 
                  WHERE id = ?`,
-                [name, disc, status, start_date || null, end_date || null, category, recurring, description, id]
+                [name, disc, finalStatus, start_date || null, end_date || null, category, recurring, description, id]
             );
         } else {
             await pool.execute(
                 `INSERT INTO holidays (name, discount_percent, status, start_date, end_date, category, is_recurring, description) 
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [name, disc, status, start_date || null, end_date || null, category, recurring, description]
+                [name, disc, finalStatus, start_date || null, end_date || null, category, recurring, description]
             );
         }
 
-        // If status is active, sync settings table so user pricing updates immediately
-        if (status === 'active') {
+        // If status is active, deactivate other holidays & sync settings table
+        if (finalStatus === 'active') {
+            const targetId = id || (await pool.execute('SELECT LAST_INSERT_ID() as lastId'))[0][0].lastId;
+            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id != ?", [targetId]);
             await pool.execute(
                 'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
                 ['discount_percent', String(disc), String(disc)]
@@ -1038,9 +1047,11 @@ router.post('/holidays/:id/toggle', async (req, res) => {
         const holiday = rows[0];
         const newStatus = holiday.status === 'active' ? 'inactive' : 'active';
 
-        await pool.execute('UPDATE holidays SET status = ? WHERE id = ?', [newStatus, id]);
-
         if (newStatus === 'active') {
+            // Deactivate all other holidays first so only 1 active promo exists
+            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id != ?", [id]);
+            await pool.execute("UPDATE holidays SET status = 'active' WHERE id = ?", [id]);
+
             await pool.execute(
                 'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
                 ['discount_percent', String(holiday.discount_percent), String(holiday.discount_percent)]
@@ -1050,15 +1061,29 @@ router.post('/holidays/:id/toggle', async (req, res) => {
                 ['holiday_name', holiday.name, holiday.name]
             );
         } else {
-            // Revert discount in settings if turning off active holiday
-            await pool.execute(
-                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                ['discount_percent', '0', '0']
-            );
-            await pool.execute(
-                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                ['holiday_name', '', '']
-            );
+            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id = ?", [id]);
+            
+            // Check if any remaining active holiday exists
+            const [rem] = await pool.execute("SELECT * FROM holidays WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+            if (rem.length > 0) {
+                await pool.execute(
+                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                    ['discount_percent', String(rem[0].discount_percent), String(rem[0].discount_percent)]
+                );
+                await pool.execute(
+                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                    ['holiday_name', rem[0].name, rem[0].name]
+                );
+            } else {
+                await pool.execute(
+                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                    ['discount_percent', '0', '0']
+                );
+                await pool.execute(
+                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                    ['holiday_name', '', '']
+                );
+            }
         }
 
         return res.json({ success: true, status: newStatus });
