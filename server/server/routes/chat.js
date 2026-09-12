@@ -26,7 +26,6 @@ router.post('/', async (req, res) => {
         return res.json({ success: false, error: 'Invalid action' });
     } catch (err) {
         console.error(err);
-        // Table might not exist yet, return empty
         if (action === 'fetch') return res.json({ success: true, messages: [] });
         return res.json({ success: false });
     }

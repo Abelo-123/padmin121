@@ -105,7 +105,6 @@ router.post('/place', async (req, res) => {
 
             await conn.commit();
 
-            // Notify admin bot
             const orderId = insertRes.insertId.toString();
             notifyNewOrder({
                 uid: tgId,
@@ -154,7 +153,6 @@ router.post('/status', async (req, res) => {
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
-        // Find pending/in_progress orders for this user
         const [orders] = await pool.execute(
             "SELECT id, provider_order_id FROM orders WHERE user_id = ? AND status IN ('pending', 'in_progress', 'processing')",
             [tgId]

@@ -40,7 +40,7 @@ router.get('/settings', async (req, res) => {
     }
 });
 
-// get_recommended - now uses top_services_ids from settings
+// get_recommended - uses top_services_ids from settings
 router.get('/recommended', async (req, res) => {
     try {
         const [rows] = await pool.execute(
@@ -99,6 +99,7 @@ router.post('/auth', async (req, res) => {
     
     if (!tgId) return res.status(401).json({ success: false });
 
+    const tgUser = (req.body.user) || {};
     const firstName = tgUser.first_name || '';
     const lastName = tgUser.last_name || '';
     const username = tgUser.username || '';
@@ -113,7 +114,6 @@ router.post('/auth', async (req, res) => {
             );
             [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
             
-            // Notify new user registration
             notifyNewUser({ uid: tgId, uuid: username || firstName });
         } else {
             await pool.execute(
@@ -126,7 +126,7 @@ router.post('/auth', async (req, res) => {
         return res.json({ 
             success: true, 
             user: {
-                id: user.tg_id, // we return tg_id as id for frontend compatibility
+                id: user.tg_id,
                 tg_id: user.tg_id,
                 username: user.username || username,
                 first_name: user.first_name || firstName,
@@ -142,14 +142,10 @@ router.post('/auth', async (req, res) => {
     }
 });
 
-// log-init-data
 router.post('/log-init-data', async (req, res) => {
-    // This endpoint can be phased out as /auth handles all user info now,
-    // but returning success to ensure backward compatibility.
     return res.json({ success: true });
 });
 
-// heartbeat
 router.get('/heartbeat', async (req, res) => {
     return res.json({ ok: 1 });
 });

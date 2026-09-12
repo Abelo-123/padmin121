@@ -10,6 +10,8 @@
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
+import { getBotIdFromRequest } from '../lib/bot.js';
+import { notifyDeposit } from '../lib/notify.js';
 
 const router = Router();
 
@@ -74,10 +76,14 @@ router.post('/login', (req, res) => {
 // ─── Dashboard ──────────────────────────────────────────────────
 router.get('/dashboard', async (req, res) => {
     try {
+        const botId = getBotIdFromRequest(req);
+        const depositWhere = botId ? " WHERE (d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)" : '';
+        const params = botId ? [botId] : [];
+
         const [[{ totalUsers }]] = await pool.execute('SELECT COUNT(*) as totalUsers FROM auth');
         const [[{ totalOrders }]] = await pool.execute('SELECT COUNT(*) as totalOrders FROM orders');
-        const [[{ totalDeposits }]] = await pool.execute("SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')");
-        const [[{ totalRevenue }]] = await pool.execute("SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')");
+        const [[{ totalDeposits }]] = await pool.execute(`SELECT COUNT(*) as totalDeposits FROM deposits WHERE status IN ('completed', 'success')${botId ? " AND (bot_id = ? OR bot_id = '' OR bot_id IS NULL)" : ''}`, params);
+        const [[{ totalRevenue }]] = await pool.execute(`SELECT COALESCE(SUM(amount), 0) as totalRevenue FROM deposits WHERE status IN ('completed', 'success')${botId ? " AND (bot_id = ? OR bot_id = '' OR bot_id IS NULL)" : ''}`, params);
 
         const [recentOrders] = await pool.execute(`
             SELECT o.*, 
@@ -95,7 +101,7 @@ router.get('/dashboard', async (req, res) => {
             FROM deposits d 
             LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
             ORDER BY d.created_at DESC, d.id DESC LIMIT 10
-        `);
+        `, params);
 
         const recentDeposits = rawRecentDeposits.map(dep => ({
             ...dep,
@@ -349,9 +355,15 @@ router.get('/deposits', async (req, res) => {
         const search = req.query.search || '';
         const status = req.query.status || '';
         const offset = (page - 1) * limit;
+        const botId = getBotIdFromRequest(req);
 
         let conditions = [];
         let params = [];
+
+        if (botId) {
+            whereConditions.push("(d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)");
+            params.push(botId);
+        }
 
         if (search) {
             conditions.push('(d.user_id LIKE ? OR a.username LIKE ? OR a.first_name LIKE ? OR d.tx_ref LIKE ?)');
@@ -463,6 +475,12 @@ router.post('/deposits/status', async (req, res) => {
                      VALUES (?, 'deposit', ?, ?, 'deposit', ?, ?, NOW())`,
                     [userId, depositAmount, newBalance, deposit_id, `Admin approved deposit #${deposit_id} (${status})`]
                 );
+
+                await conn.execute(
+                    `INSERT INTO alerts (user_id, title, message, type)
+                     VALUES (?, 'Deposit Confirmed', ?, 'success')`,
+                    [userId, `Your deposit of ${depositAmount.toFixed(2)} ETB has been manually confirmed and credited to your balance!`]
+                );
             } else if (!isNewSuccess && isOldSuccess) {
                 // Transitioning from success to non-success: Deduct user balance
                 await conn.execute(
@@ -483,6 +501,18 @@ router.post('/deposits/status', async (req, res) => {
         await conn.commit();
         conn.release();
 
+        if (update_balance && isNewSuccess && !isOldSuccess) {
+            try {
+                notifyDeposit({
+                    uid: userId,
+                    amount: depositAmount.toString(),
+                    uuid: 'AdminManual'
+                });
+            } catch (notifyErr) {
+                console.error('[admin/deposits/status] notifyDeposit error:', notifyErr);
+            }
+        }
+
         return res.json({
             success: true,
             old_status: oldStatus,
@@ -498,6 +528,117 @@ router.post('/deposits/status', async (req, res) => {
     }
 });
 
+// ─── Resolve Deposit (Manual Complete / Fail) ─────────────────────
+router.post('/deposits/resolve', async (req, res) => {
+    const { deposit_id, action } = req.body;
+
+    if (!deposit_id || !['completed', 'failed'].includes(action)) {
+        return res.status(400).json({ error: 'Missing deposit_id or valid action (completed | failed)' });
+    }
+
+    const conn = await pool.getConnection();
+
+    try {
+        await conn.beginTransaction();
+
+        const [deposits] = await conn.execute(
+            'SELECT * FROM deposits WHERE id = ? FOR UPDATE',
+            [deposit_id]
+        );
+        const deposit = deposits[0];
+
+        if (!deposit) {
+            await conn.rollback();
+            conn.release();
+            return res.status(404).json({ error: 'Deposit not found' });
+        }
+
+        if (deposit.status === 'success' || deposit.status === 'completed') {
+            await conn.rollback();
+            conn.release();
+            return res.status(400).json({ error: 'Deposit is already marked as completed' });
+        }
+
+        if (deposit.status === 'failed' && action === 'failed') {
+            await conn.rollback();
+            conn.release();
+            return res.status(400).json({ error: 'Deposit is already marked as failed' });
+        }
+
+        if (action === 'completed') {
+            const amount = parseFloat(deposit.amount) || 0;
+            const userId = String(deposit.user_id);
+
+            await conn.execute(
+                "UPDATE deposits SET status = 'completed', completed_at = NOW() WHERE id = ?",
+                [deposit.id]
+            );
+
+            await conn.execute(
+                'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ?',
+                [amount, userId]
+            );
+
+            const [balRows] = await conn.execute(
+                'SELECT balance FROM auth WHERE tg_id = ?',
+                [userId]
+            );
+            const newBalance = parseFloat(balRows[0]?.balance) || 0;
+
+            await conn.execute(
+                `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                 VALUES (?, 'deposit', ?, ?, 'admin_manual', ?, 'Manual admin deposit confirmation', NOW())`,
+                [userId, amount, newBalance, deposit.id]
+            );
+
+            await conn.execute(
+                `INSERT INTO alerts (user_id, title, message, type)
+                 VALUES (?, 'Deposit Confirmed', ?, 'success')`,
+                [userId, `Your deposit of ${amount.toFixed(2)} ETB has been manually confirmed and credited to your balance!`]
+            );
+
+            await conn.commit();
+            conn.release();
+
+            try {
+                notifyDeposit({
+                    uid: userId,
+                    amount: amount.toString(),
+                    uuid: 'AdminManual'
+                });
+            } catch (notifyErr) {
+                console.error('[deposits/resolve] notifyDeposit error:', notifyErr);
+            }
+
+            return res.json({
+                success: true,
+                status: 'completed',
+                new_balance: newBalance,
+                message: `Deposit #${deposit.id} marked as completed and ${amount.toFixed(2)} ETB credited.`
+            });
+        } else if (action === 'failed') {
+            await conn.execute(
+                "UPDATE deposits SET status = 'failed' WHERE id = ?",
+                [deposit.id]
+            );
+
+            await conn.commit();
+            conn.release();
+
+            return res.json({
+                success: true,
+                status: 'failed',
+                message: `Deposit #${deposit.id} marked as failed.`
+            });
+        }
+    } catch (err) {
+        try { await conn.rollback(); } catch {}
+        conn.release();
+        console.error('[admin/deposits/resolve]', err);
+        return res.status(500).json({ error: 'Failed to resolve deposit: ' + err.message });
+    }
+});
+
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
@@ -508,11 +649,23 @@ router.get('/reseller/min-multiplier', async (req, res) => {
             if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
             if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
         });
-        const finalMult = parseFloat(minMult) || parseFloat(rateMult) || 55.0;
+
+        let finalMult = 55.0;
+        const numMin = minMult !== null ? parseFloat(minMult) : 0;
+        const numRate = rateMult !== null ? parseFloat(rateMult) : 0;
+
+        if (numMin > 0 && numRate > 0) {
+            finalMult = Math.min(numMin, numRate);
+        } else if (numMin > 0) {
+            finalMult = numMin;
+        } else if (numRate > 0) {
+            finalMult = numRate;
+        }
+
         return res.json({
             success: true,
-            rate_multiplier: rateMult,
-            min_rate_multiplier: minMult,
+            rate_multiplier: rateMult || '55.0',
+            min_rate_multiplier: minMult || '55.0',
             joadmin_multiplier: finalMult
         });
     } catch (err) {
@@ -688,7 +841,7 @@ router.get('/reseller/deposit/public-status', async (req, res) => {
             return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
 
-        const botId = (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '').trim();
+        const botId = getBotIdFromRequest(req);
 
         // Calculate total deposit
         const [depRows] = await pool.execute(
@@ -913,16 +1066,41 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
+        const valStr = value !== undefined && value !== null ? String(value) : '';
+
+        // Update existing rows for this setting_key across bot_ids
+        const [updateRes] = await pool.execute(
+            'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
+            [valStr, key]
         );
+
+        if (key === 'rate_multiplier' || key === 'min_rate_multiplier') {
+            await pool.execute(
+                "UPDATE settings SET setting_value = ? WHERE setting_key IN ('rate_multiplier', 'min_rate_multiplier')",
+                [valStr]
+            );
+            await pool.execute(
+                "INSERT INTO settings (setting_key, setting_value) VALUES ('rate_multiplier', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [valStr, valStr]
+            );
+            await pool.execute(
+                "INSERT INTO settings (setting_key, setting_value) VALUES ('min_rate_multiplier', ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [valStr, valStr]
+            );
+        }
+
+        // If no existing row was updated, insert row
+        if (updateRes.affectedRows === 0) {
+            await pool.execute(
+                "INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?",
+                [key, valStr, valStr]
+            );
+        }
 
         return res.json({ success: true });
     } catch (err) {
-        console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to update setting' });
+        console.error('[admin/settings POST]', err);
+        return res.status(500).json({ error: 'Failed to update setting: ' + err.message });
     }
 });
 

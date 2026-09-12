@@ -2,17 +2,6 @@
  * Verify Deposit — Retry verification for pending deposits
  *
  * POST /api/verify-deposit
- *
- * Called by the frontend's retry logic when a deposit verification was pending.
- * Checks with Chapa API and credits balance if confirmed.
- *
- * Request body (JSON):
- *   { tx_ref: string, initData: string }
- *
- * Response:
- *   { success: true, new_balance } or { success: false, message }
- *
- * Replaces: verify_deposit.php
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
@@ -84,7 +73,6 @@ router.post('/', async (req, res) => {
         
         console.log(`[verify_deposit] Chapa Result for ${txRef}:`, JSON.stringify(result));
 
-        // Check if truly successful — Chapa sometimes uses 'success' or 'paid'
         const chapaStatus = (result.data?.status ?? '').toLowerCase();
 
         if (result.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
@@ -125,7 +113,6 @@ router.post('/', async (req, res) => {
             await conn.commit();
             conn.release();
 
-            // Notify admin bot
             notifyDeposit({
                 uid: deposit.user_id,
                 amount: verifiedAmount.toString(),
@@ -137,7 +124,6 @@ router.post('/', async (req, res) => {
                 new_balance: newBalance,
             });
         } else {
-            // Leave as pending — don't mark as failed so retry is possible
             await conn.commit();
             conn.release();
 

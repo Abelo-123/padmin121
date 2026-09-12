@@ -2,19 +2,6 @@
  * Complete Deposit — Verify & Credit Balance
  *
  * POST /api/complete-deposit
- *
- * Called by the frontend after the Chapa inline SDK payment succeeds.
- * Verifies the payment server-side with Chapa API, then credits the user's balance.
- *
- * Request body (JSON):
- *   { tx_ref: string, amount: number, chapa_ref?: string, initData: string }
- *
- * Response:
- *   Verified:  { success: true, new_balance, verified: true }
- *   Pending:   { success: true, pending: true, message: '...' }
- *   Already:   { success: true, new_balance, already_completed: true }
- *
- * Replaces: complete_deposit.php
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
@@ -41,10 +28,9 @@ router.post('/', async (req, res) => {
             return res.json({ success: false, error: 'Missing transaction reference' });
         }
 
-        // ─── Begin transaction ───────────────────────────────
         await conn.beginTransaction();
 
-        // Lock the deposit row
+        // Lock deposit row
         const [deposits] = await conn.execute(
             'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
             [txRef]
@@ -89,14 +75,13 @@ router.post('/', async (req, res) => {
             });
         }
 
-        // ─── VERIFY WITH CHAPA API ───────────────────────────
+        // Verify with Chapa API
         const chapa = new Chapa();
         const verifyResult = await chapa.verify(txRef);
 
         const chapaStatus = (verifyResult.data?.status ?? '').toLowerCase();
 
         if (verifyResult.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
-            // Use Chapa's VERIFIED amount (security: never trust frontend amount)
             const verifiedAmount = parseFloat(verifyResult.data?.amount) || deposit.amount;
             const verifiedChapaRef = verifyResult.data?.reference || chapaRef || '';
             const responseJson = JSON.stringify(verifyResult.raw);
@@ -130,7 +115,6 @@ router.post('/', async (req, res) => {
             await conn.commit();
             conn.release();
 
-            // Notify admin bot
             notifyDeposit({
                 uid: deposit.user_id,
                 amount: verifiedAmount.toString(),
@@ -143,13 +127,8 @@ router.post('/', async (req, res) => {
                 verified: true,
             });
         } else {
-            // Chapa hasn't confirmed yet — leave as pending, callback will handle later
             await conn.commit();
             conn.release();
-
-            console.log(
-                `[complete_deposit] Chapa verification for ${txRef}: ${verifyResult.data?.status ?? 'No status'}`
-            );
 
             return res.json({
                 success: true,

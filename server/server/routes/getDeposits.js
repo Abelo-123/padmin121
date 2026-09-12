@@ -2,14 +2,6 @@
  * Get Deposits — Fetch user's deposit history
  *
  * GET/POST /api/deposits
- *
- * Request body/query:
- *   { initData: string, limit?: number }
- *
- * Response:
- *   [ { id, amount, reference_id, status, method, created_at, completed_at }, ... ]
- *
- * Replaces: get_deposits.php
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
@@ -23,7 +15,7 @@ async function handleGetDeposits(req, res) {
         const limitStr = req.body?.limit || req.query?.limit || '20';
         let limit = parseInt(limitStr, 10);
         if (isNaN(limit) || limit <= 0) limit = 20;
-        if (limit > 50) limit = 50; // Cap at 50
+        if (limit > 50) limit = 50;
 
         // Authenticate user
         const tgId = getTelegramUserId(initData);

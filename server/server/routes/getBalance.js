@@ -2,14 +2,6 @@
  * Get Balance — Fetch user's current wallet balance
  *
  * POST /api/balance
- *
- * Request body (JSON):
- *   { initData: string }
- *
- * Response:
- *   { success: true, balance: number }
- *
- * Replaces: get_balance.php
  */
 import { Router } from 'express';
 import pool from '../config/database.js';

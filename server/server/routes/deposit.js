@@ -2,19 +2,6 @@
  * Deposit Handler — Chapa Payment Integration
  *
  * POST /api/deposit
- *
- * Handles two flows:
- *   1. INLINE SDK mode: Frontend provides tx_ref → just create DB row
- *   2. REDIRECT mode: No tx_ref → initialize Chapa API, return checkout_url
- *
- * Request body (JSON):
- *   { amount: number, initData: string, tx_ref?: string }
- *
- * Response:
- *   Inline:   { success: true, tx_ref, deposit_id }
- *   Redirect: { success: true, checkout_url, tx_ref }
- *
- * Replaces: deposit_handler.php
  */
 import { Router } from 'express';
 import crypto from 'crypto';
@@ -32,7 +19,6 @@ router.post('/', async (req, res) => {
         const { amount: rawAmount, initData, tx_ref: txRef } = req.body;
         const amount = parseFloat(rawAmount) || 0;
 
-        // ─── Validate amount ─────────────────────────────────
         if (!amount || amount < MIN_DEPOSIT) {
             return res.json({ success: false, error: `Minimum deposit is ${MIN_DEPOSIT} ETB` });
         }
@@ -59,7 +45,6 @@ router.post('/', async (req, res) => {
             user = users[0];
         }
 
-        // ═══ FLOW A: INLINE SDK MODE (tx_ref provided by frontend) ═══
         if (txRef) {
             // Check if tx_ref already exists (idempotent)
             const [existing] = await pool.execute('SELECT id FROM deposits WHERE tx_ref = ?', [txRef]);
@@ -72,7 +57,6 @@ router.post('/', async (req, res) => {
                 });
             }
 
-            // Create a pending deposit record
             const [result] = await pool.execute(
                 "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
                 [tgId, amount, txRef]
@@ -89,16 +73,13 @@ router.post('/', async (req, res) => {
             }
         }
 
-        // ═══ FLOW B: REDIRECT MODE (server generates tx_ref + calls Chapa) ═══
         const generatedTxRef = `DEP-${tgId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
 
-        // Insert pending deposit
         await pool.execute(
             "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
             [tgId, amount, generatedTxRef]
         );
 
-        // Call Chapa API to initialize payment
         const chapa = new Chapa();
         const result = await chapa.initialize({
             amount,
