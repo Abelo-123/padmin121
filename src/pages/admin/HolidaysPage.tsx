@@ -84,9 +84,16 @@ export function HolidaysPage() {
       return;
     }
 
+    const cleanStart = editingHoliday.start_date ? String(editingHoliday.start_date).split('T')[0] : null;
+    const cleanEnd = editingHoliday.end_date ? String(editingHoliday.end_date).split('T')[0] : null;
+
     try {
       setSaving(true);
-      await saveHoliday(editingHoliday);
+      await saveHoliday({
+        ...editingHoliday,
+        start_date: cleanStart || undefined,
+        end_date: cleanEnd || undefined,
+      });
       showToast('success', editingHoliday.id ? 'Holiday updated successfully!' : 'New holiday created!');
       setShowModal(false);
       setEditingHoliday(null);
@@ -355,7 +362,9 @@ export function HolidaysPage() {
                     <button
                       className="btn btn--secondary btn--sm"
                       onClick={() => {
-                        setEditingHoliday(h);
+                        const cleanStart = h.start_date ? String(h.start_date).split('T')[0] : '';
+                        const cleanEnd = h.end_date ? String(h.end_date).split('T')[0] : '';
+                        setEditingHoliday({ ...h, start_date: cleanStart, end_date: cleanEnd });
                         setShowModal(true);
                       }}
                       style={{ padding: '4px 8px', fontSize: 12 }}
