@@ -58,7 +58,9 @@ export function OrdersPage() {
               <th>User</th>
               <th>Service ID</th>
               <th>Link</th>
+              <th>Starting From</th>
               <th>Qty</th>
+              <th>Remains</th>
               <th>Cost (ETB)</th>
               <th>Status</th>
               <th>Provider ID</th>
@@ -67,36 +69,51 @@ export function OrdersPage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={9} className="loading-center"><div className="spinner" /></td></tr>
+              <tr><td colSpan={11} className="loading-center"><div className="spinner" /></td></tr>
             ) : orders.length === 0 ? (
-              <tr><td colSpan={9} className="data-table-empty">No orders found</td></tr>
-            ) : orders.map(o => (
-              <tr key={o.id}>
-                <td>#{o.id}</td>
-                <td>
-                  <div
-                    className="user-info user-info--clickable"
-                    onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
-                    title="Click to view user in User Management"
-                  >
-                    <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
-                    <div>
-                      <div className="user-info__name">{o.first_name || o.user_id}</div>
-                      {o.username && <div className="user-info__sub">@{o.username}</div>}
+              <tr><td colSpan={11} className="data-table-empty">No orders found</td></tr>
+            ) : orders.map(o => {
+              const linkUrl = o.target_link || (o as any).link || (o as any).target || '';
+              const formattedLink = linkUrl.startsWith('http') || linkUrl.startsWith('t.me') || linkUrl.startsWith('@')
+                ? (linkUrl.startsWith('@') ? `https://t.me/${linkUrl.slice(1)}` : linkUrl)
+                : (linkUrl ? `https://${linkUrl}` : '');
+
+              return (
+                <tr key={o.id}>
+                  <td>#{o.id}</td>
+                  <td>
+                    <div
+                      className="user-info user-info--clickable"
+                      onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
+                      title="Click to view user in User Management"
+                    >
+                      <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
+                      <div>
+                        <div className="user-info__name">{o.first_name || o.user_id}</div>
+                        {o.username && <div className="user-info__sub">@{o.username}</div>}
+                      </div>
                     </div>
-                  </div>
-                </td>
-                <td>{o.service_id}</td>
-                <td style={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  <a href={o.target_link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>{o.target_link}</a>
-                </td>
-                <td>{o.quantity.toLocaleString()}</td>
-                <td style={{ fontWeight: 600 }}>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
-                <td><StatusBadge status={o.status} /></td>
-                <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || '—'}</td>
-                <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleString()}</td>
-              </tr>
-            ))}
+                  </td>
+                  <td>{o.service_id}</td>
+                  <td style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {linkUrl ? (
+                      <a href={formattedLink} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }} title={linkUrl}>
+                        {linkUrl}
+                      </a>
+                    ) : (
+                      <span style={{ color: 'var(--text-muted)' }}>—</span>
+                    )}
+                  </td>
+                  <td style={{ fontWeight: 500 }}>{o.start_count ?? (o as any).start_from ?? 0}</td>
+                  <td>{o.quantity.toLocaleString()}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{o.remains ?? 0}</td>
+                  <td style={{ fontWeight: 600 }}>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
+                  <td><StatusBadge status={o.status} /></td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || '—'}</td>
+                  <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleString()}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
