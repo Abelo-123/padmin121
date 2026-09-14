@@ -73,6 +73,7 @@ export function OrdersPage() {
             ) : orders.length === 0 ? (
               <tr><td colSpan={11} className="data-table-empty">No orders found</td></tr>
             ) : orders.map(o => {
+              const orderIdDisplay = o.api_order_id || o.provider_order_id || o.id;
               const linkUrl = o.target_link || (o as any).link || (o as any).target || '';
               const formattedLink = linkUrl.startsWith('http') || linkUrl.startsWith('t.me') || linkUrl.startsWith('@')
                 ? (linkUrl.startsWith('@') ? `https://t.me/${linkUrl.slice(1)}` : linkUrl)
@@ -80,7 +81,7 @@ export function OrdersPage() {
 
               return (
                 <tr key={o.id}>
-                  <td>#{o.id}</td>
+                  <td style={{ fontWeight: 600 }}>#{orderIdDisplay}</td>
                   <td>
                     <div
                       className="user-info user-info--clickable"
@@ -109,7 +110,7 @@ export function OrdersPage() {
                   <td style={{ color: 'var(--text-muted)' }}>{o.remains ?? 0}</td>
                   <td style={{ fontWeight: 600 }}>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
                   <td><StatusBadge status={o.status} /></td>
-                  <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || '—'}</td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || (o.api_order_id ? `#${o.id}` : '—')}</td>
                   <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleString()}</td>
                 </tr>
               );
