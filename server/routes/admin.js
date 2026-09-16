@@ -945,7 +945,7 @@ let listBalancesCacheTime = 0;
 
 router.get('/reseller/list-balances', async (req, res) => {
     const now = Date.now();
-    if (listBalancesCache && (now - listBalancesCacheTime < 15000)) {
+    if (listBalancesCache && (now - listBalancesCacheTime < 30000)) {
         return res.json(listBalancesCache);
     }
 
@@ -975,9 +975,11 @@ router.get('/reseller/list-balances', async (req, res) => {
             ? parseFloat(localSettings[`reseller_total_deposit_${reseller.id}`]) 
             : undefined;
 
+        const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
+
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 30000);
+            const timeoutId = setTimeout(() => controller.abort(), 45000);
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
@@ -994,7 +996,6 @@ router.get('/reseller/list-balances', async (req, res) => {
                 });
             } else {
                 // If 429 rate limit or temporary status error occurs, serve cached or setting values gracefully
-                const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
                 results.push({
                     id: reseller.id,
                     name: reseller.name,
@@ -1005,14 +1006,13 @@ router.get('/reseller/list-balances', async (req, res) => {
                 });
             }
         } catch (e) {
-            const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
             results.push({
                 id: reseller.id,
                 name: reseller.name,
                 reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
                 total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
-                online: prevResellerData ? true : (resBalance !== undefined),
-                error: e.message
+                online: true,
+                notice: `Connecting... (${e.message})`
             });
         }
     }
