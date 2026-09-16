@@ -482,6 +482,12 @@ router.post('/deposits/status', async (req, res) => {
                      VALUES (?, 'deposit', ?, ?, 'deposit', ?, ?, NOW())`,
                     [userId, depositAmount, newBalance, deposit_id, `Admin approved deposit #${deposit_id} (${status})`]
                 );
+
+                await conn.execute(
+                    `INSERT INTO alerts (user_id, title, message, type)
+                     VALUES (?, 'Deposit Confirmed', ?, 'success')`,
+                    [userId, `Your deposit of ${depositAmount.toFixed(2)} ETB has been manually confirmed and credited to your balance!`]
+                );
             } else if (!isNewSuccess && isOldSuccess) {
                 // Transitioning from success to non-success: Deduct user balance
                 await conn.execute(
@@ -502,6 +508,18 @@ router.post('/deposits/status', async (req, res) => {
         await conn.commit();
         conn.release();
 
+        if (update_balance && isNewSuccess && !isOldSuccess) {
+            try {
+                notifyDeposit({
+                    uid: userId,
+                    amount: depositAmount.toString(),
+                    uuid: 'AdminManual'
+                });
+            } catch (notifyErr) {
+                console.error('[admin/deposits/status] notifyDeposit error:', notifyErr);
+            }
+        }
+
         return res.json({
             success: true,
             old_status: oldStatus,
@@ -517,6 +535,117 @@ router.post('/deposits/status', async (req, res) => {
     }
 });
 
+// ─── Resolve Deposit (Manual Complete / Fail) ─────────────────────
+router.post('/deposits/resolve', async (req, res) => {
+    const { deposit_id, action } = req.body;
+
+    if (!deposit_id || !['completed', 'failed'].includes(action)) {
+        return res.status(400).json({ error: 'Missing deposit_id or valid action (completed | failed)' });
+    }
+
+    const conn = await pool.getConnection();
+
+    try {
+        await conn.beginTransaction();
+
+        const [deposits] = await conn.execute(
+            'SELECT * FROM deposits WHERE id = ? FOR UPDATE',
+            [deposit_id]
+        );
+        const deposit = deposits[0];
+
+        if (!deposit) {
+            await conn.rollback();
+            conn.release();
+            return res.status(404).json({ error: 'Deposit not found' });
+        }
+
+        if (deposit.status === 'success' || deposit.status === 'completed') {
+            await conn.rollback();
+            conn.release();
+            return res.status(400).json({ error: 'Deposit is already marked as completed' });
+        }
+
+        if (deposit.status === 'failed' && action === 'failed') {
+            await conn.rollback();
+            conn.release();
+            return res.status(400).json({ error: 'Deposit is already marked as failed' });
+        }
+
+        if (action === 'completed') {
+            const amount = parseFloat(deposit.amount) || 0;
+            const userId = String(deposit.user_id);
+
+            await conn.execute(
+                "UPDATE deposits SET status = 'completed', completed_at = NOW() WHERE id = ?",
+                [deposit.id]
+            );
+
+            await conn.execute(
+                'UPDATE auth SET balance = balance + ?, last_deposit = NOW() WHERE tg_id = ?',
+                [amount, userId]
+            );
+
+            const [balRows] = await conn.execute(
+                'SELECT balance FROM auth WHERE tg_id = ?',
+                [userId]
+            );
+            const newBalance = parseFloat(balRows[0]?.balance) || 0;
+
+            await conn.execute(
+                `INSERT INTO transactions (user_id, type, amount, balance_after, reference_type, reference_id, description, created_at)
+                 VALUES (?, 'deposit', ?, ?, 'admin_manual', ?, 'Manual admin deposit confirmation', NOW())`,
+                [userId, amount, newBalance, deposit.id]
+            );
+
+            await conn.execute(
+                `INSERT INTO alerts (user_id, title, message, type)
+                 VALUES (?, 'Deposit Confirmed', ?, 'success')`,
+                [userId, `Your deposit of ${amount.toFixed(2)} ETB has been manually confirmed and credited to your balance!`]
+            );
+
+            await conn.commit();
+            conn.release();
+
+            try {
+                notifyDeposit({
+                    uid: userId,
+                    amount: amount.toString(),
+                    uuid: 'AdminManual'
+                });
+            } catch (notifyErr) {
+                console.error('[deposits/resolve] notifyDeposit error:', notifyErr);
+            }
+
+            return res.json({
+                success: true,
+                status: 'completed',
+                new_balance: newBalance,
+                message: `Deposit #${deposit.id} marked as completed and ${amount.toFixed(2)} ETB credited.`
+            });
+        } else if (action === 'failed') {
+            await conn.execute(
+                "UPDATE deposits SET status = 'failed' WHERE id = ?",
+                [deposit.id]
+            );
+
+            await conn.commit();
+            conn.release();
+
+            return res.json({
+                success: true,
+                status: 'failed',
+                message: `Deposit #${deposit.id} marked as failed.`
+            });
+        }
+    } catch (err) {
+        try { await conn.rollback(); } catch {}
+        conn.release();
+        console.error('[admin/deposits/resolve]', err);
+        return res.status(500).json({ error: 'Failed to resolve deposit: ' + err.message });
+    }
+});
+
 // ─── Settings ───────────────────────────────────────────────────
 router.get('/reseller/min-multiplier', async (req, res) => {
     try {
@@ -527,11 +656,23 @@ router.get('/reseller/min-multiplier', async (req, res) => {
             if (r.setting_key === 'rate_multiplier') rateMult = r.setting_value;
             if (r.setting_key === 'min_rate_multiplier') minMult = r.setting_value;
         });
-        const finalMult = parseFloat(minMult) || parseFloat(rateMult) || 55.0;
+
+        let finalMult = 55.0;
+        const numMin = minMult !== null ? parseFloat(minMult) : 0;
+        const numRate = rateMult !== null ? parseFloat(rateMult) : 0;
+
+        if (numMin > 0 && numRate > 0) {
+            finalMult = Math.min(numMin, numRate);
+        } else if (numMin > 0) {
+            finalMult = numMin;
+        } else if (numRate > 0) {
+            finalMult = numRate;
+        }
+
         return res.json({
             success: true,
-            rate_multiplier: rateMult,
-            min_rate_multiplier: minMult,
+            rate_multiplier: rateMult || '55.0',
+            min_rate_multiplier: minMult || '55.0',
             joadmin_multiplier: finalMult
         });
     } catch (err) {
@@ -730,7 +871,7 @@ router.get('/reseller/deposit/public-status', async (req, res) => {
             return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
 
-        const botId = (process.env.BOT_TOKEN ? process.env.BOT_TOKEN.split(':')[0] : '').trim();
+        const botId = getBotIdFromRequest(req);
 
         // Calculate total deposit
         const [depRows] = await pool.execute(
@@ -797,13 +938,13 @@ router.post('/reseller/withdrawal/confirm', async (req, res) => {
 });
 
 // GET /reseller/list-balances — Query each reseller's public-status
-let listBalancesCacheServer = null;
-let listBalancesCacheTimeServer = 0;
+let listBalancesCache = null;
+let listBalancesCacheTime = 0;
 
 router.get('/reseller/list-balances', async (req, res) => {
     const now = Date.now();
-    if (listBalancesCacheServer && (now - listBalancesCacheTimeServer < 15000)) {
-        return res.json(listBalancesCacheServer);
+    if (listBalancesCache && (now - listBalancesCacheTime < 15000)) {
+        return res.json(listBalancesCache);
     }
 
     // Hardcoded list of known resellers (can be extended later)
@@ -850,32 +991,33 @@ router.get('/reseller/list-balances', async (req, res) => {
                     online: true,
                 });
             } else {
-                const prevData = listBalancesCacheServer?.resellers?.find(i => i.id === reseller.id);
+                // If 429 rate limit or temporary status error occurs, serve cached or setting values gracefully
+                const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
                 results.push({
                     id: reseller.id,
                     name: reseller.name,
-                    reseller_balance: resBalance !== undefined ? resBalance : (prevData?.reseller_balance || 0),
-                    total_deposit: totDeposit !== undefined ? totDeposit : (prevData?.total_deposit || 0),
-                    online: true,
+                    reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
+                    total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
+                    online: true, // Mark online if serving cached/configured balances
                     notice: `Rate limited / HTTP ${r.status}`
                 });
             }
         } catch (e) {
-            const prevData = listBalancesCacheServer?.resellers?.find(i => i.id === reseller.id);
+            const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
             results.push({
                 id: reseller.id,
                 name: reseller.name,
-                reseller_balance: resBalance !== undefined ? resBalance : (prevData?.reseller_balance || 0),
-                total_deposit: totDeposit !== undefined ? totDeposit : (prevData?.total_deposit || 0),
-                online: prevData ? true : (resBalance !== undefined),
+                reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
+                total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
+                online: prevResellerData ? true : (resBalance !== undefined),
                 error: e.message
             });
         }
     }
 
     const payload = { success: true, resellers: results };
-    listBalancesCacheServer = payload;
-    listBalancesCacheTimeServer = now;
+    listBalancesCache = payload;
+    listBalancesCacheTime = now;
     return res.json(payload);
 });
 
@@ -906,7 +1048,7 @@ router.post('/reseller/update-balances', async (req, res) => {
                 id: 'primore',
                 name: 'Primora Admin',
                 url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
-                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf'
+                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '1ab105b132d1426faf94ad6e4eb64e35'
             }
         ];
         const target = resellers.find(r => r.id === reseller_id);
@@ -968,10 +1110,12 @@ router.post('/settings', async (req, res) => {
         const { key, value } = req.body;
         if (!key) return res.status(400).json({ error: 'key is required' });
 
-        // Upsert: INSERT ... ON DUPLICATE KEY UPDATE
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [key, value, value]
+        const valStr = value !== undefined && value !== null ? String(value) : '';
+
+        // Update existing rows for this setting_key across bot_ids
+        const [updateRes] = await pool.execute(
+            'UPDATE settings SET setting_value = ? WHERE setting_key = ?',
+            [valStr, key]
         );
 
         if (key === 'rate_multiplier' || key === 'min_rate_multiplier') {
@@ -999,8 +1143,8 @@ router.post('/settings', async (req, res) => {
 
         return res.json({ success: true });
     } catch (err) {
-        console.error('[admin/settings]', err);
-        return res.status(500).json({ error: 'Failed to update setting' });
+        console.error('[admin/settings POST]', err);
+        return res.status(500).json({ error: 'Failed to update setting: ' + err.message });
     }
 });
 
@@ -1019,40 +1163,31 @@ router.get('/holidays', async (req, res) => {
 
 router.post('/holidays', async (req, res) => {
     try {
-        const { id, name, discount_percent, status: reqStatus, start_date, end_date, category = 'custom', is_recurring = 1, description = '' } = req.body;
+        const { id, name, discount_percent, status = 'inactive', start_date, end_date, category = 'custom', is_recurring = 1, description = '' } = req.body;
         if (!name || discount_percent === undefined) {
             return res.status(400).json({ error: 'name and discount_percent are required' });
         }
 
         const disc = parseInt(discount_percent, 10) || 0;
         const recurring = is_recurring ? 1 : 0;
-        let finalStatus = reqStatus || 'inactive';
 
         if (id) {
-            // Preserve existing status if status was not explicitly passed
-            if (!reqStatus) {
-                const [existing] = await pool.execute('SELECT status FROM holidays WHERE id = ?', [id]);
-                if (existing.length > 0) finalStatus = existing[0].status;
-            }
-
             await pool.execute(
                 `UPDATE holidays 
                  SET name = ?, discount_percent = ?, status = ?, start_date = ?, end_date = ?, category = ?, is_recurring = ?, description = ? 
                  WHERE id = ?`,
-                [name, disc, finalStatus, start_date || null, end_date || null, category, recurring, description, id]
+                [name, disc, status, start_date || null, end_date || null, category, recurring, description, id]
             );
         } else {
             await pool.execute(
                 `INSERT INTO holidays (name, discount_percent, status, start_date, end_date, category, is_recurring, description) 
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [name, disc, finalStatus, start_date || null, end_date || null, category, recurring, description]
+                [name, disc, status, start_date || null, end_date || null, category, recurring, description]
             );
         }
 
-        // If status is active, deactivate other holidays & sync settings table
-        if (finalStatus === 'active') {
-            const targetId = id || (await pool.execute('SELECT LAST_INSERT_ID() as lastId'))[0][0].lastId;
-            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id != ?", [targetId]);
+        // If status is active, sync settings table so user pricing updates immediately
+        if (status === 'active') {
             await pool.execute(
                 'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
                 ['discount_percent', String(disc), String(disc)]
@@ -1090,11 +1225,9 @@ router.post('/holidays/:id/toggle', async (req, res) => {
         const holiday = rows[0];
         const newStatus = holiday.status === 'active' ? 'inactive' : 'active';
 
-        if (newStatus === 'active') {
-            // Deactivate all other holidays first so only 1 active promo exists
-            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id != ?", [id]);
-            await pool.execute("UPDATE holidays SET status = 'active' WHERE id = ?", [id]);
+        await pool.execute('UPDATE holidays SET status = ? WHERE id = ?', [newStatus, id]);
 
+        if (newStatus === 'active') {
             await pool.execute(
                 'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
                 ['discount_percent', String(holiday.discount_percent), String(holiday.discount_percent)]
@@ -1104,29 +1237,15 @@ router.post('/holidays/:id/toggle', async (req, res) => {
                 ['holiday_name', holiday.name, holiday.name]
             );
         } else {
-            await pool.execute("UPDATE holidays SET status = 'inactive' WHERE id = ?", [id]);
-            
-            // Check if any remaining active holiday exists
-            const [rem] = await pool.execute("SELECT * FROM holidays WHERE status = 'active' ORDER BY id DESC LIMIT 1");
-            if (rem.length > 0) {
-                await pool.execute(
-                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                    ['discount_percent', String(rem[0].discount_percent), String(rem[0].discount_percent)]
-                );
-                await pool.execute(
-                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                    ['holiday_name', rem[0].name, rem[0].name]
-                );
-            } else {
-                await pool.execute(
-                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                    ['discount_percent', '0', '0']
-                );
-                await pool.execute(
-                    'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-                    ['holiday_name', '', '']
-                );
-            }
+            // Revert discount in settings if turning off active holiday
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['discount_percent', '0', '0']
+            );
+            await pool.execute(
+                'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
+                ['holiday_name', '', '']
+            );
         }
 
         return res.json({ success: true, status: newStatus });
