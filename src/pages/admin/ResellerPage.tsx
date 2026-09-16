@@ -16,7 +16,7 @@ function StatusBadge({ status, online, notice }: { status?: string; online?: boo
     return <span style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>🔴 Offline</span>;
   }
   if (notice) {
-    return <span style={{ background: 'rgba(234,179,8,0.15)', color: '#eab308', borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600 }}>⚠️ Cached / {notice}</span>;
+    return <span style={{ background: 'rgba(234,179,8,0.15)', color: '#eab308', borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600 }}>⚠️ {notice}</span>;
   }
   const map: Record<string, { bg: string; color: string; label: string }> = {
     pending: { bg: 'rgba(234,179,8,0.15)',  color: '#eab308', label: '⏳ Pending' },
