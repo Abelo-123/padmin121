@@ -11,18 +11,15 @@ function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-ET', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function StatusBadge({ status, online, notice }: { status?: string; online?: boolean; notice?: string }) {
+function StatusBadge({ status, online }: { status?: string; online?: boolean }) {
   if (online === false) {
     return <span style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>🔴 Offline</span>;
-  }
-  if (notice) {
-    return <span style={{ background: 'rgba(234,179,8,0.15)', color: '#eab308', borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600 }}>⚠️ {notice}</span>;
   }
   const map: Record<string, { bg: string; color: string; label: string }> = {
     pending: { bg: 'rgba(234,179,8,0.15)',  color: '#eab308', label: '⏳ Pending' },
     sent:    { bg: 'rgba(34,197,94,0.15)',  color: '#22c55e', label: '✅ Sent' },
   };
-  const s = status ? (map[status.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status }) : { bg: 'rgba(34,197,94,0.15)', color: '#22c55e', label: '🟢 Online' };
+  const s = status ? (map[status.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status }) : { bg: '', color: '', label: '' };
   return <span style={{ background: s.bg, color: s.color, borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>{s.label}</span>;
 }
 
@@ -276,7 +273,7 @@ export function ResellerPage() {
                   >
                     ✏️ Edit
                   </button>
-                  <StatusBadge online={r.online} notice={r.notice} />
+                  <StatusBadge online={r.online} />
                 </div>
               </div>
 

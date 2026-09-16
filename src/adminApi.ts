@@ -489,7 +489,6 @@ export interface ResellerBalance {
   total_deposit?: number;
   online: boolean;
   error?: string;
-  notice?: string;
 }
 
 export interface ResellerWithdrawalRequest {
