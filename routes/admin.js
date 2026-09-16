@@ -21,8 +21,15 @@ function getJoadminApiKey() {
 
 // Middleware to check admin password auth
 router.use((req, res, next) => {
-    // Public: login, reseller min-multiplier, inbound withdrawal requests, and diagnostic route
-    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
+    // Public: login, reseller min-multiplier, list-balances, withdrawal requests, and diagnostic route
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/reseller/withdrawal-requests' || req.path === '/reseller/list-balances' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
+        return next();
+    }
+
+    // Allow valid ecosystem API keys
+    const apiKey = (req.headers['x-api-key'] || req.query.key || req.query.api_key || req.body?.api_key || '').toString().trim();
+    const validApiKeys = ['7aed775ad8b88b50a1706db2f35c5eaf', '5874c72077ceb857da2ac6ed48816055', '1ab105b132d1426faf94ad6e4eb64e35'];
+    if (apiKey && validApiKeys.includes(apiKey)) {
         return next();
     }
 
