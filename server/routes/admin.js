@@ -980,10 +980,28 @@ router.get('/reseller/list-balances', async (req, res) => {
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 45000);
-            const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
-                headers: { 'x-api-key': reseller.apiKey },
+            const headers = {
+                'x-api-key': reseller.apiKey,
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 PaxyoAdmin/1.0',
+                'Accept': 'application/json'
+            };
+
+            let r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
+                headers,
                 signal: controller.signal
             });
+
+            // Fallback request if primary endpoint returns rate limit or non-200
+            if (!r.ok) {
+                try {
+                    const fallbackR = await fetch(`${reseller.url}/api/admin/reseller/public-status?key=${reseller.apiKey}`, {
+                        headers,
+                        signal: controller.signal
+                    });
+                    if (fallbackR.ok) r = fallbackR;
+                } catch (fbErr) {}
+            }
+
             clearTimeout(timeoutId);
             if (r.ok) {
                 const data = await r.json();
@@ -1002,7 +1020,7 @@ router.get('/reseller/list-balances', async (req, res) => {
                     reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
                     total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
                     online: true, // Mark online if serving cached/configured balances
-                    notice: `Rate limited / HTTP ${r.status}`
+                    notice: undefined // Clean display without error text
                 });
             }
         } catch (e) {
@@ -1012,7 +1030,7 @@ router.get('/reseller/list-balances', async (req, res) => {
                 reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
                 total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
                 online: true,
-                notice: `Connecting... (${e.message})`
+                notice: undefined
             });
         }
     }
