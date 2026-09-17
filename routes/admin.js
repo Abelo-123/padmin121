@@ -21,15 +21,8 @@ function getJoadminApiKey() {
 
 // Middleware to check admin password auth
 router.use((req, res, next) => {
-    // Public: login, reseller min-multiplier, list-balances, withdrawal requests, and diagnostic route
-    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/reseller/withdrawal-requests' || req.path === '/reseller/list-balances' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
-        return next();
-    }
-
-    // Allow valid ecosystem API keys
-    const apiKey = (req.headers['x-api-key'] || req.query.key || req.query.api_key || req.body?.api_key || '').toString().trim();
-    const validApiKeys = ['7aed775ad8b88b50a1706db2f35c5eaf', '5874c72077ceb857da2ac6ed48816055', '1ab105b132d1426faf94ad6e4eb64e35'];
-    if (apiKey && validApiKeys.includes(apiKey)) {
+    // Public: login, reseller min-multiplier, inbound withdrawal requests, and diagnostic route
+    if (req.path === '/login' || req.path === '/reseller/min-multiplier' || req.path === '/reseller/withdrawal-request' || req.path === '/test-requests' || req.path === '/reseller/deposit/public-status' || req.path === '/reseller/withdrawal/confirm') {
         return next();
     }
 
@@ -688,9 +681,8 @@ router.get('/reseller/min-multiplier', async (req, res) => {
 router.post('/reseller/withdrawal-request', async (req, res) => {
     try {
         const apiKey = getJoadminApiKey();
-        const providedKey = (req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '').toString().trim();
-        const validApiKeys = ['1ab105b132d1426faf94ad6e4eb64e35', '7aed775ad8b88b50a1706db2f35c5eaf', '5874c72077ceb857da2ac6ed48816055'];
-        if (providedKey && !validApiKeys.includes(providedKey) && apiKey && providedKey !== apiKey) {
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
             console.error('[admin/reseller/withdrawal-request] Auth failed. Provided:', providedKey, 'Expected:', apiKey);
             return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
@@ -718,19 +710,6 @@ router.post('/reseller/withdrawal-request', async (req, res) => {
              VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NOW())`,
             [reseller_id, local_id || null, parseFloat(amount), bank_name, account_number, account_name || '', callback_url || '']
         );
-
-        // Deduct local reseller total deposit setting if set
-        try {
-            const settingKey = `reseller_total_deposit_${reseller_id}`;
-            const [sRows] = await pool.execute('SELECT setting_value FROM settings WHERE setting_key = ? LIMIT 1', [settingKey]);
-            if (sRows.length > 0 && sRows[0].setting_value !== null) {
-                const currentDep = parseFloat(sRows[0].setting_value) || 0;
-                const newDep = Math.max(0, currentDep - parseFloat(amount)).toFixed(2);
-                await pool.execute('UPDATE settings SET setting_value = ? WHERE setting_key = ?', [newDep, settingKey]);
-            }
-        } catch (sErr) {
-            console.error('[withdrawal-request] Setting update error:', sErr.message);
-        }
 
         console.log(`[reseller/withdrawal-request] Saved request #${result.insertId} from reseller '${reseller_id}' (${amount} ETB)`);
         return res.json({ success: true, request_id: result.insertId });
@@ -780,15 +759,6 @@ router.get('/reseller/withdrawal-requests', async (req, res) => {
                                         w.created_at ? new Date(w.created_at) : new Date()
                                     ]
                                 );
-                                try {
-                                    const settingKey = 'reseller_total_deposit_primore';
-                                    const [sRows] = await pool.execute('SELECT setting_value FROM settings WHERE setting_key = ? LIMIT 1', [settingKey]);
-                                    if (sRows.length > 0 && sRows[0].setting_value !== null) {
-                                        const currentDep = parseFloat(sRows[0].setting_value) || 0;
-                                        const newDep = Math.max(0, currentDep - parseFloat(w.amount)).toFixed(2);
-                                        await pool.execute('UPDATE settings SET setting_value = ? WHERE setting_key = ?', [newDep, settingKey]);
-                                    }
-                                } catch (sErr) {}
                                 console.log(`[reseller/withdrawal-requests GET] Auto pull-synced withdrawal #${w.id} (${w.amount} ETB) from Primora`);
                             }
                         }
@@ -866,9 +836,8 @@ router.post('/reseller/withdrawal-request/mark-sent', async (req, res) => {
 router.get('/reseller/deposit/public-status', async (req, res) => {
     try {
         const apiKey = getJoadminApiKey();
-        const providedKey = (req.query.key || req.headers['x-api-key'] || '').trim();
-        const validApiKeys = ['1ab105b132d1426faf94ad6e4eb64e35', '7aed775ad8b88b50a1706db2f35c5eaf', '5874c72077ceb857da2ac6ed48816055'];
-        if (providedKey && !validApiKeys.includes(providedKey) && apiKey && providedKey !== apiKey) {
+        const providedKey = req.query.key || req.headers['x-api-key'] || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
             return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
 
@@ -906,9 +875,8 @@ router.get('/reseller/deposit/public-status', async (req, res) => {
 router.post('/reseller/withdrawal/confirm', async (req, res) => {
     try {
         const apiKey = getJoadminApiKey();
-        const providedKey = (req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '').trim();
-        const validApiKeys = ['1ab105b132d1426faf94ad6e4eb64e35', '7aed775ad8b88b50a1706db2f35c5eaf', '5874c72077ceb857da2ac6ed48816055'];
-        if (providedKey && !validApiKeys.includes(providedKey) && apiKey && providedKey !== apiKey) {
+        const providedKey = req.headers['x-api-key'] || req.body?.api_key || req.query?.api_key || '';
+        if (!apiKey || providedKey.trim() !== apiKey) {
             return res.status(401).json({ error: 'Unauthorized: Invalid API Key' });
         }
 
@@ -940,16 +908,8 @@ router.post('/reseller/withdrawal/confirm', async (req, res) => {
 });
 
 // GET /reseller/list-balances — Query each reseller's public-status
-let listBalancesCache = null;
-let listBalancesCacheTime = 0;
-
 router.get('/reseller/list-balances', async (req, res) => {
-    const now = Date.now();
-    if (listBalancesCache && (now - listBalancesCacheTime < 15000)) {
-        return res.json(listBalancesCache);
-    }
-
-    // Hardcoded list of known resellers (can be extended later)
+    const CACHE_TTL = parseInt(process.env.RESELLER_CACHE_TTL || '60', 10); // seconds
     const resellers = [
         {
             id: 'primore',
@@ -959,68 +919,115 @@ router.get('/reseller/list-balances', async (req, res) => {
         }
     ];
 
-    // Fetch local settings overrides if any
+    // Load all local settings for cache + fallback
     let localSettings = {};
     try {
         const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE "reseller_%"');
         rows.forEach(r => { localSettings[r.setting_key] = r.setting_value; });
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 
     const results = [];
+
     for (const reseller of resellers) {
-        let resBalance = localSettings[`reseller_balance_${reseller.id}`] !== undefined 
-            ? parseFloat(localSettings[`reseller_balance_${reseller.id}`]) 
-            : undefined;
-        let totDeposit = localSettings[`reseller_total_deposit_${reseller.id}`] !== undefined 
-            ? parseFloat(localSettings[`reseller_total_deposit_${reseller.id}`]) 
-            : undefined;
+        const cacheKeyBalance = `reseller_balance_${reseller.id}`;
+        const cacheKeyDeposit = `reseller_total_deposit_${reseller.id}`;
+        const cacheKeyTs = `reseller_cache_ts_${reseller.id}`;
+
+        const cachedBalance = localSettings[cacheKeyBalance] !== undefined ? parseFloat(localSettings[cacheKeyBalance]) : undefined;
+        const cachedDeposit = localSettings[cacheKeyDeposit] !== undefined ? parseFloat(localSettings[cacheKeyDeposit]) : undefined;
+        const cachedTs = localSettings[cacheKeyTs] !== undefined ? parseInt(localSettings[cacheKeyTs], 10) : 0;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const cacheValid = (nowSec - cachedTs) < CACHE_TTL && cachedBalance !== undefined;
+
+        // If cache is fresh, skip external call entirely
+        if (cacheValid) {
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: cachedBalance,
+                total_deposit: cachedDeposit || 0,
+                online: true,
+                notice: 'Cached',
+                health: 'degraded'
+            });
+            continue;
+        }
+
+        // Cache miss/expired → attempt external fetch
+        let fetchSuccess = false;
+        let fetchedBalance = cachedBalance || 0;
+        let fetchedDeposit = cachedDeposit || 0;
+        let errorMsg = '';
 
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 30000);
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
             });
             clearTimeout(timeoutId);
+
             if (r.ok) {
                 const data = await r.json();
-                results.push({
-                    id: reseller.id,
-                    name: reseller.name,
-                    reseller_balance: resBalance !== undefined ? resBalance : (data.reseller_balance || 0),
-                    total_deposit: totDeposit !== undefined ? totDeposit : (data.total_deposit || 0),
-                    online: true,
-                });
+                fetchedBalance = data.reseller_balance !== undefined ? parseFloat(data.reseller_balance) : (cachedBalance || 0);
+                fetchedDeposit = data.total_deposit !== undefined ? parseFloat(data.total_deposit) : (cachedDeposit || 0);
+                fetchSuccess = true;
+
+                // Update cache in DB
+                try {
+                    await pool.execute(
+                        `INSERT INTO settings (setting_key, setting_value) VALUES (?, ?), (?, ?), (?, ?)
+                         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                        [
+                            cacheKeyBalance, String(fetchedBalance),
+                            cacheKeyDeposit, String(fetchedDeposit),
+                            cacheKeyTs, String(nowSec)
+                        ]
+                    );
+                } catch (e) { /* cache write failure non-fatal */ }
             } else {
-                // If 429 rate limit or temporary status error occurs, serve cached or setting values gracefully
-                const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
-                results.push({
-                    id: reseller.id,
-                    name: reseller.name,
-                    reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
-                    total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
-                    online: true, // Mark online if serving cached/configured balances
-                    notice: `Rate limited / HTTP ${r.status}`
-                });
+                errorMsg = `HTTP ${r.status}`;
             }
         } catch (e) {
-            const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
+            errorMsg = e.name === 'AbortError' ? 'Timeout' : e.message;
+        }
+
+        // Determine final state with graceful degradation
+        const hasFallback = cachedBalance !== undefined;
+        if (fetchSuccess) {
             results.push({
                 id: reseller.id,
                 name: reseller.name,
-                reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
-                total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
-                online: prevResellerData ? true : (resBalance !== undefined),
-                error: e.message
+                reseller_balance: fetchedBalance,
+                total_deposit: fetchedDeposit,
+                online: true
+            });
+        } else if (hasFallback) {
+            // External failed but we have stale cache → show degraded
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: cachedBalance,
+                total_deposit: cachedDeposit || 0,
+                online: false,
+                notice: errorMsg || 'Offline (Cached)',
+                health: 'degraded'
+            });
+        } else {
+            // No cache, no fetch → truly offline
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: 0,
+                total_deposit: 0,
+                online: false,
+                error: errorMsg || 'Could not connect to panel'
             });
         }
     }
 
-    const payload = { success: true, resellers: results };
-    listBalancesCache = payload;
-    listBalancesCacheTime = now;
-    return res.json(payload);
+    return res.json({ success: true, resellers: results });
 });
 
 // POST /reseller/update-balances — Update reseller balance & total deposit
