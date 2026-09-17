@@ -11,16 +11,84 @@ function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-ET', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function StatusBadge({ status, online }: { status?: string; online?: boolean }) {
-  if (online === false) {
-    return <span style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>🔴 Offline</span>;
+function StatusBadge({
+  status,
+  online,
+  notice,
+  health
+}: {
+  status?: string;
+  online?: boolean;
+  notice?: string;
+  health?: string;
+}) {
+  const isOffline = health === 'offline' || (online === false && !notice);
+
+  if (notice || health === 'degraded') {
+    return (
+      <span
+        style={{
+          background: 'rgba(234,179,8,0.15)',
+          color: '#eab308',
+          borderRadius: 6,
+          padding: '3px 10px',
+          fontSize: 11,
+          fontWeight: 600
+        }}
+      >
+        ⚠️ Cached / {notice || 'Degraded'}
+      </span>
+    );
   }
+
+  if (isOffline) {
+    return (
+      <span
+        style={{
+          background: 'rgba(239,68,68,0.15)',
+          color: '#ef4444',
+          borderRadius: 6,
+          padding: '3px 10px',
+          fontSize: 12,
+          fontWeight: 600
+        }}
+      >
+        🔴 Offline
+      </span>
+    );
+  }
+
   const map: Record<string, { bg: string; color: string; label: string }> = {
-    pending: { bg: 'rgba(234,179,8,0.15)',  color: '#eab308', label: '⏳ Pending' },
-    sent:    { bg: 'rgba(34,197,94,0.15)',  color: '#22c55e', label: '✅ Sent' },
+    pending: { bg: 'rgba(234,179,8,0.15)', color: '#eab308', label: '⏳ Pending' },
+    sent:    { bg: 'rgba(34,197,94,0.15)', color: '#22c55e', label: '✅ Sent' },
   };
-  const s = status ? (map[status.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status }) : { bg: '', color: '', label: '' };
-  return <span style={{ background: s.bg, color: s.color, borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>{s.label}</span>;
+
+  const s = status
+    ? map[status.toLowerCase()] || {
+        bg: 'rgba(255,255,255,0.07)',
+        color: '#aaa',
+        label: status
+      }
+    : {
+        bg: 'rgba(34,197,94,0.15)',
+        color: '#22c55e',
+        label: '🟢 Online'
+      };
+
+  return (
+    <span
+      style={{
+        background: s.bg,
+        color: s.color,
+        borderRadius: 6,
+        padding: '3px 10px',
+        fontSize: 12,
+        fontWeight: 600
+      }}
+    >
+      {s.label}
+    </span>
+  );
 }
 
 // ─── Edit Amounts Modal ────────────────────────────────────────────
@@ -183,6 +251,8 @@ export function ResellerPage() {
   const [confirmRequest, setConfirmRequest] = useState<ResellerWithdrawalRequest | null>(null);
   const [editReseller, setEditReseller] = useState<ResellerBalance | null>(null);
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'sent'>('all');
+  const [refreshDisabledUntil, setRefreshDisabledUntil] = useState<number>(0);
+  const [refreshCooldown, setRefreshCooldown] = useState(false);
 
   useEffect(() => { loadAll(); }, []);
 
@@ -199,6 +269,14 @@ export function ResellerPage() {
       showToast('error', 'Failed to load reseller data: ' + err.message);
     } finally {
       setLoading(false);
+      const disabledUntil = Date.now() + 10_000;
+      setRefreshDisabledUntil(disabledUntil);
+      setRefreshCooldown(true);
+      setTimeout(() => {
+        if (Date.now() >= disabledUntil) {
+          setRefreshCooldown(false);
+        }
+      }, 10_000);
     }
   }
 
@@ -241,94 +319,114 @@ export function ResellerPage() {
           🌐 Reseller Panels Overview
         </h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 16 }}>
-          {balances.map(r => (
-            <div key={r.id} style={{
-              background: r.online
-                ? 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(168,85,247,0.08))'
-                : 'rgba(255,255,255,0.03)',
-              border: `1px solid ${r.online ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.07)'}`,
-              borderRadius: 16, padding: '20px 22px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 2 }}>{r.name}</div>
-                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>{r.id}</div>
+          {balances.map(r => {
+            const canShowAmounts = r.online !== false || Boolean(r.notice) || r.health === 'degraded';
+            return (
+              <div key={r.id} style={{
+                background: r.online
+                  ? 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(168,85,247,0.08))'
+                  : 'rgba(255,255,255,0.03)',
+                border: `1px solid ${r.online ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.07)'}`,
+                borderRadius: 16, padding: '20px 22px'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 2 }}>{r.name}</div>
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>{r.id}</div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      onClick={() => setEditReseller(r)}
+                      style={{
+                        background: 'rgba(99,102,241,0.2)',
+                        border: '1px solid rgba(99,102,241,0.4)',
+                        color: '#818cf8',
+                        borderRadius: 8,
+                        padding: '4px 10px',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4
+                      }}
+                    >
+                      ✏️ Edit
+                    </button>
+                    <StatusBadge online={r.online} notice={r.notice} health={r.health} />
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    onClick={() => setEditReseller(r)}
-                    style={{
-                      background: 'rgba(99,102,241,0.2)',
-                      border: '1px solid rgba(99,102,241,0.4)',
-                      color: '#818cf8',
-                      borderRadius: 8,
-                      padding: '4px 10px',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4
-                    }}
-                  >
-                    ✏️ Edit
-                  </button>
-                  <StatusBadge online={r.online} />
-                </div>
-              </div>
 
-              {r.online ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div
-                    onClick={() => setEditReseller(r)}
-                    title="Click to edit balance"
-                    style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
-                  >
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
-                      <span>💼 Balance</span>
-                      <span style={{ fontSize: 10, color: '#6366f1' }}>✏️</span>
+                {canShowAmounts ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <div
+                      onClick={() => setEditReseller(r)}
+                      title="Click to edit balance"
+                      style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
+                    >
+                      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+                        <span>💼 Balance</span>
+                        <span style={{ fontSize: 10, color: '#6366f1' }}>✏️</span>
+                      </div>
+                      <div style={{ fontSize: 16, fontWeight: 700, color: '#6366f1' }}>{fmtETB(r.reseller_balance || 0)}</div>
                     </div>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: '#6366f1' }}>{fmtETB(r.reseller_balance || 0)}</div>
-                  </div>
-                  <div
-                    onClick={() => setEditReseller(r)}
-                    title="Click to edit total deposit"
-                    style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
-                  >
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
-                      <span>📥 Total Deposit</span>
-                      <span style={{ fontSize: 10, color: '#22c55e' }}>✏️</span>
+                    <div
+                      onClick={() => setEditReseller(r)}
+                      title="Click to edit total deposit"
+                      style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
+                    >
+                      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+                        <span>📥 Total Deposit</span>
+                        <span style={{ fontSize: 10, color: '#22c55e' }}>✏️</span>
+                      </div>
+                      <div style={{ fontSize: 16, fontWeight: 700, color: '#22c55e' }}>{fmtETB(r.total_deposit || 0)}</div>
                     </div>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: '#22c55e' }}>{fmtETB(r.total_deposit || 0)}</div>
                   </div>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                  <div style={{ color: 'rgba(239,68,68,0.6)', fontSize: 12 }}>
-                    ❌ {r.error || 'Could not connect to panel'}
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                    <div style={{ color: 'rgba(239,68,68,0.6)', fontSize: 12 }}>
+                      ❌ {r.error || 'Could not connect to panel'}
+                    </div>
+                    <button
+                      onClick={() => setEditReseller(r)}
+                      style={{
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        color: 'rgba(255,255,255,0.7)',
+                        borderRadius: 6,
+                        padding: '4px 10px',
+                        fontSize: 11,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✏️ Manual Edit
+                    </button>
                   </div>
-                  <button
-                    onClick={() => setEditReseller(r)}
-                    style={{
-                      background: 'rgba(255,255,255,0.06)',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      color: 'rgba(255,255,255,0.7)',
-                      borderRadius: 6,
-                      padding: '4px 10px',
-                      fontSize: 11,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    ✏️ Manual Edit
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
         </div>
         <div style={{ marginTop: 12, textAlign: 'right' }}>
-          <button onClick={loadAll} style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.5)', borderRadius: 8, padding: '8px 16px', cursor: 'pointer', fontSize: 13 }}>
-            🔄 Refresh
+          <button
+            onClick={loadAll}
+            disabled={loading || refreshCooldown}
+            style={{
+              background: 'rgba(255,255,255,0.06)',
+              border: 'none',
+              color: 'rgba(255,255,255,0.5)',
+              borderRadius: 8,
+              padding: '8px 16px',
+              cursor: loading || refreshCooldown ? 'not-allowed' : 'pointer',
+              fontSize: 13,
+              opacity: loading || refreshCooldown ? 0.5 : 1
+            }}
+          >
+            {loading
+              ? '⏳ Loading...'
+              : refreshCooldown
+                ? '⏳ Refresh paused'
+                : '🔄 Refresh'}
           </button>
         </div>
       </section>

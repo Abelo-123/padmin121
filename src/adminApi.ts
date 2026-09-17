@@ -488,7 +488,13 @@ export interface ResellerBalance {
   reseller_balance?: number;
   total_deposit?: number;
   online: boolean;
+  health?: 'online' | 'degraded' | 'offline';
+  source?: 'live' | 'cache' | 'local' | 'fallback';
+  notice?: string;
   error?: string;
+  error_code?: string;
+  last_success_at?: string | null;
+  fetched_at?: string;
 }
 
 export interface ResellerWithdrawalRequest {
