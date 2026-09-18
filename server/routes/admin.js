@@ -940,16 +940,226 @@ router.post('/reseller/withdrawal/confirm', async (req, res) => {
 });
 
 // GET /reseller/list-balances — Query each reseller's public-status
+// ─── Reseller Status Cache & Rate-Limit Cooldown ─────────────────────
+const RESELLER_CACHE_TTL_MS = 60_000;          // 60 seconds fresh cache
+const RESELLER_STALE_TTL_MS = 24 * 60 * 60_000; // 24 hours stale fallback
+const RESELLER_FETCH_TIMEOUT_MS = 8_000;       // 8 seconds timeout
+const RESELLER_429_BACKOFF_MS = 60_000;        // 60 seconds after 429
+const RESELLER_ERROR_BACKOFF_MS = 15_000;      // 15 seconds after timeout/network error
+
 let listBalancesCache = null;
 let listBalancesCacheTime = 0;
 
-router.get('/reseller/list-balances', async (req, res) => {
-    const now = Date.now();
-    if (listBalancesCache && (now - listBalancesCacheTime < 30000)) {
-        return res.json(listBalancesCache);
-    }
+const resellerBackoffUntil = new Map();
+const resellerInflight = new Map();
 
-    // Hardcoded list of known resellers (can be extended later)
+// Ensure reseller_status_cache table exists in DB
+(async function ensureResellerCacheTable() {
+    try {
+        await pool.execute(`
+            CREATE TABLE IF NOT EXISTS reseller_status_cache (
+                reseller_id VARCHAR(100) PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        `);
+    } catch (err) {
+        console.error('[reseller-cache] DB table init warning:', err.message);
+    }
+})();
+
+async function getResellerCacheFromDb(resellerId) {
+    try {
+        const [rows] = await pool.execute(
+            'SELECT payload FROM reseller_status_cache WHERE reseller_id = ? LIMIT 1',
+            [resellerId]
+        );
+        if (!rows || rows.length === 0) return null;
+        const payload = rows[0].payload;
+        if (!payload) return null;
+        return typeof payload === 'string' ? JSON.parse(payload) : payload;
+    } catch (err) {
+        console.error('[reseller-cache] Failed to read cache from DB:', err.message);
+        return null;
+    }
+}
+
+async function saveResellerCacheToDb(resellerId, payload) {
+    try {
+        const json = JSON.stringify(payload);
+        await pool.execute(
+            `INSERT INTO reseller_status_cache (reseller_id, payload)
+             VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE payload = VALUES(payload)`,
+            [resellerId, json]
+        );
+    } catch (err) {
+        console.error('[reseller-cache] Failed to save cache to DB:', err.message);
+    }
+}
+
+function buildFallbackResellerResult({
+  reseller,
+  localBalance,
+  localTotalDeposit,
+  memoryCachedReseller,
+  dbCachedReseller,
+  reason,
+  errorCode
+}) {
+  const fallbackBalance = localBalance !== undefined
+    ? localBalance
+    : (memoryCachedReseller?.reseller_balance ?? dbCachedReseller?.reseller_balance ?? 0);
+  const fallbackTotalDeposit = localTotalDeposit !== undefined
+    ? localTotalDeposit
+    : (memoryCachedReseller?.total_deposit ?? dbCachedReseller?.total_deposit ?? 0);
+  const lastSuccessAt = memoryCachedReseller?.last_success_at ?? dbCachedReseller?.last_success_at ?? null;
+
+  return {
+    id: reseller.id,
+    name: reseller.name,
+    reseller_balance: fallbackBalance,
+    total_deposit: fallbackTotalDeposit,
+    online: true,
+    health: 'degraded',
+    source: (localBalance !== undefined || localTotalDeposit !== undefined)
+      ? 'local'
+      : (memoryCachedReseller || dbCachedReseller ? 'cache' : 'fallback'),
+    notice: reason,
+    error_code: errorCode,
+    last_success_at: lastSuccessAt,
+    fetched_at: new Date().toISOString()
+  };
+}
+
+async function fetchResellerStatus(reseller, localSettings) {
+  const now = Date.now();
+  const localBalance = localSettings[`reseller_balance_${reseller.id}`] !== undefined
+    ? parseFloat(localSettings[`reseller_balance_${reseller.id}`])
+    : undefined;
+  const localTotalDeposit = localSettings[`reseller_total_deposit_${reseller.id}`] !== undefined
+    ? parseFloat(localSettings[`reseller_total_deposit_${reseller.id}`])
+    : undefined;
+
+  const memoryCachedReseller = listBalancesCache?.resellers?.find(item => item.id === reseller.id) || null;
+  const dbCachedReseller = await getResellerCacheFromDb(reseller.id);
+
+  const backoffUntil = resellerBackoffUntil.get(reseller.id) || 0;
+  if (now < backoffUntil) {
+    return buildFallbackResellerResult({
+      reseller,
+      localBalance,
+      localTotalDeposit,
+      memoryCachedReseller,
+      dbCachedReseller,
+      reason: 'Rate limit cooldown',
+      errorCode: 'BACKOFF_ACTIVE'
+    });
+  }
+
+  if (resellerInflight.has(reseller.id)) {
+    return resellerInflight.get(reseller.id);
+  }
+
+  const requestPromise = (async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), RESELLER_FETCH_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(
+        `${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`,
+        {
+          headers: {
+            'x-api-key': reseller.apiKey,
+            'Accept': 'application/json'
+          },
+          signal: controller.signal
+        }
+      );
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        const data = await response.json();
+        const result = {
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: localBalance !== undefined
+            ? localBalance
+            : Number(data.reseller_balance || 0),
+          total_deposit: localTotalDeposit !== undefined
+            ? localTotalDeposit
+            : Number(data.total_deposit || 0),
+          online: true,
+          health: 'online',
+          source: 'live',
+          notice: null,
+          error_code: null,
+          last_success_at: new Date().toISOString(),
+          fetched_at: new Date().toISOString()
+        };
+        resellerBackoffUntil.delete(reseller.id);
+        await saveResellerCacheToDb(reseller.id, result);
+        return result;
+      }
+
+      if (response.status === 429) {
+        resellerBackoffUntil.set(reseller.id, Date.now() + RESELLER_429_BACKOFF_MS);
+        const fallbackResult = buildFallbackResellerResult({
+          reseller,
+          localBalance,
+          localTotalDeposit,
+          memoryCachedReseller,
+          dbCachedReseller,
+          reason: 'HTTP 429',
+          errorCode: 'HTTP_429'
+        });
+        await saveResellerCacheToDb(reseller.id, fallbackResult);
+        return fallbackResult;
+      }
+
+      if (response.status >= 500) {
+        resellerBackoffUntil.set(reseller.id, Date.now() + RESELLER_ERROR_BACKOFF_MS);
+      }
+      
+      const fallbackResult = buildFallbackResellerResult({
+        reseller,
+        localBalance,
+        localTotalDeposit,
+        memoryCachedReseller,
+        dbCachedReseller,
+        reason: `HTTP ${response.status}`,
+        errorCode: `HTTP_${response.status}`
+      });
+      await saveResellerCacheToDb(reseller.id, fallbackResult);
+      return fallbackResult;
+
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const isTimeout = err.name === 'AbortError';
+      resellerBackoffUntil.set(reseller.id, Date.now() + RESELLER_ERROR_BACKOFF_MS);
+      
+      const fallbackResult = buildFallbackResellerResult({
+        reseller,
+        localBalance,
+        localTotalDeposit,
+        memoryCachedReseller,
+        dbCachedReseller,
+        reason: isTimeout ? 'Timeout' : 'Network error',
+        errorCode: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR'
+      });
+      await saveResellerCacheToDb(reseller.id, fallbackResult);
+      return fallbackResult;
+    } finally {
+      resellerInflight.delete(reseller.id);
+    }
+  })();
+
+  resellerInflight.set(reseller.id, requestPromise);
+  return requestPromise;
+}
+
+router.get('/reseller/list-balances', async (req, res) => {
+
     const resellers = [
         {
             id: 'primore',
@@ -959,85 +1169,29 @@ router.get('/reseller/list-balances', async (req, res) => {
         }
     ];
 
-    // Fetch local settings overrides if any
     let localSettings = {};
     try {
         const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE "reseller_%"');
         rows.forEach(r => { localSettings[r.setting_key] = r.setting_value; });
-    } catch (e) {}
+    } catch (err) {
+        console.error('[reseller] Failed to load local settings:', err.message);
+    }
 
     const results = [];
     for (const reseller of resellers) {
-        let resBalance = localSettings[`reseller_balance_${reseller.id}`] !== undefined 
-            ? parseFloat(localSettings[`reseller_balance_${reseller.id}`]) 
-            : undefined;
-        let totDeposit = localSettings[`reseller_total_deposit_${reseller.id}`] !== undefined 
-            ? parseFloat(localSettings[`reseller_total_deposit_${reseller.id}`]) 
-            : undefined;
-
-        const prevResellerData = listBalancesCache?.resellers?.find((item) => item.id === reseller.id);
-
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 45000);
-            const headers = {
-                'x-api-key': reseller.apiKey,
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 PaxyoAdmin/1.0',
-                'Accept': 'application/json'
-            };
-
-            let r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
-                headers,
-                signal: controller.signal
-            });
-
-            // Fallback request if primary endpoint returns rate limit or non-200
-            if (!r.ok) {
-                try {
-                    const fallbackR = await fetch(`${reseller.url}/api/admin/reseller/public-status?key=${reseller.apiKey}`, {
-                        headers,
-                        signal: controller.signal
-                    });
-                    if (fallbackR.ok) r = fallbackR;
-                } catch (fbErr) {}
-            }
-
-            clearTimeout(timeoutId);
-            if (r.ok) {
-                const data = await r.json();
-                results.push({
-                    id: reseller.id,
-                    name: reseller.name,
-                    reseller_balance: resBalance !== undefined ? resBalance : (data.reseller_balance || 0),
-                    total_deposit: totDeposit !== undefined ? totDeposit : (data.total_deposit || 0),
-                    online: true,
-                });
-            } else {
-                // If 429 rate limit or temporary status error occurs, serve cached or setting values gracefully
-                results.push({
-                    id: reseller.id,
-                    name: reseller.name,
-                    reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
-                    total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
-                    online: true, // Mark online if serving cached/configured balances
-                    notice: undefined // Clean display without error text
-                });
-            }
-        } catch (e) {
-            results.push({
-                id: reseller.id,
-                name: reseller.name,
-                reseller_balance: resBalance !== undefined ? resBalance : (prevResellerData?.reseller_balance || 0),
-                total_deposit: totDeposit !== undefined ? totDeposit : (prevResellerData?.total_deposit || 0),
-                online: true,
-                notice: undefined
-            });
-        }
+        const result = await fetchResellerStatus(reseller, localSettings);
+        results.push(result);
     }
 
-    const payload = { success: true, resellers: results };
+    const payload = {
+        success: true,
+        resellers: results,
+        fetched_at: new Date().toISOString()
+    };
+
     listBalancesCache = payload;
-    listBalancesCacheTime = now;
+    listBalancesCacheTime = Date.now();
+
     return res.json(payload);
 });
 

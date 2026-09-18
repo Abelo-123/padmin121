@@ -11,6 +11,7 @@ $method = $_SERVER['REQUEST_METHOD'];
 // Helper to sanitize database output types
 function formatOrderRow($row) {
     if (isset($row['id'])) $row['id'] = (int)$row['id'];
+    if (isset($row['api_order_id'])) $row['api_order_id'] = (int)$row['api_order_id'];
     if (isset($row['service_id'])) $row['service_id'] = (int)$row['service_id'];
     if (isset($row['quantity'])) $row['quantity'] = (int)$row['quantity'];
     if (isset($row['cost'])) $row['cost'] = (float)$row['cost'];

@@ -17,6 +17,7 @@ router.post('/', async (req, res) => {
     try {
         const { tx_ref: txRef, initData } = req.body;
 
+        // ─── Authenticate user ──────────────────────────────
         const tgId = getTelegramUserId(initData);
         if (!tgId) {
             conn.release();

@@ -5,17 +5,6 @@ import { notifyNewOrder } from '../lib/notify.js';
 
 const router = Router();
 
-const sseClients = new Map();
-
-export function notifyOrderEvent(tgId, payload) {
-    const clients = sseClients.get(String(tgId));
-    if (!clients || clients.size === 0) return;
-    const data = `data: ${JSON.stringify(payload)}\n\n`;
-    for (const res of clients) {
-        try { res.write(data); } catch (_) {}
-    }
-}
-
 // placeOrder: POST /api/orders/place
 router.post('/place', async (req, res) => {
     try {
@@ -46,6 +35,8 @@ router.post('/place', async (req, res) => {
             }
 
             // 3. Fetch specific service from GodOfPanel
+            // Actually, we should fetch services, but since GOP API is slow and we don't know the rate of this single service easily,
+            // We can fetch from GOP: action=services
             const gopRes = await fetch(`https://godofpanel.com/api/v2?key=${apiKey}&action=services`);
             const allServices = await gopRes.json();
             const serviceData = allServices.find(s => parseInt(s.service) === parseInt(service));
@@ -59,34 +50,6 @@ router.post('/place', async (req, res) => {
             const unitRateUsd = parseFloat(serviceData.rate);
             const totalCostUsd = unitRateUsd * (quantity / 1000);
             const totalCostEtb = totalCostUsd * rateMultiplier;
-
-            // Check reseller balance limit if applicable
-            let isReseller = false;
-            let resellerBalance = 0;
-            try {
-                const [withRows] = await conn.execute("SELECT SUM(amount) as total FROM admin_withdrawals WHERE status = 'sent'");
-                const totalWithdrawn = parseFloat(withRows[0]?.total) || 0;
-
-                const [depRows] = await conn.execute(
-                    "SELECT SUM(amount) as total FROM deposits WHERE status = 'success'"
-                );
-                const totalDeposit = parseFloat(depRows[0]?.total) || 0;
-
-                resellerBalance = totalDeposit - totalWithdrawn;
-                isReseller = true;
-            } catch (err) {
-                if (err.code !== 'ER_NO_SUCH_TABLE' && err.errno !== 1146) {
-                    console.error('[reseller balance check error]', err);
-                }
-            }
-
-            if (isReseller && totalCostEtb > resellerBalance) {
-                await conn.rollback();
-                return res.json({ 
-                    success: false, 
-                    error: 'Unable to place this order. Please contact the administrator. (Error code: 01144)' 
-                });
-            }
 
             if (parseFloat(user.balance) < totalCostEtb) {
                 await conn.rollback();
@@ -112,13 +75,6 @@ router.post('/place', async (req, res) => {
 
             if (orderData.error) {
                 await conn.rollback();
-                const errMsg = String(orderData.error).toLowerCase();
-                if (errMsg.includes('funds') || errMsg.includes('balance') || errMsg.includes('insufficient')) {
-                    return res.json({ 
-                        success: false, 
-                        error: 'Unable to place this order. Please contact the administrator. (Error code: 01122)' 
-                    });
-                }
                 return res.json({ success: false, error: orderData.error });
             }
 
@@ -183,15 +139,7 @@ router.post('/list', async (req, res) => {
             'SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100',
             [tgId]
         );
-        const formattedRows = rows.map(o => {
-            const val = o.cost !== undefined && o.cost !== null ? parseFloat(o.cost) : (o.charge !== undefined && o.charge !== null ? parseFloat(o.charge) : 0);
-            return {
-                ...o,
-                cost: val,
-                charge: val
-            };
-        });
-        return res.json({ success: true, orders: formattedRows });
+        return res.json({ success: true, orders: rows });
     } catch (err) {
         console.error(err);
         return res.json({ success: false, orders: [] });
@@ -243,6 +191,7 @@ router.post('/refill', async (req, res) => {
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
+        // Find provider order ID
         const [orders] = await pool.execute('SELECT provider_order_id FROM orders WHERE id = ? AND user_id = ?', [order_id, tgId]);
         if (!orders[0]) return res.json({ success: false, message: 'Order not found' });
 
@@ -255,47 +204,6 @@ router.post('/refill', async (req, res) => {
     } catch (err) {
         return res.json({ success: false, message: 'Failed to request refill' });
     }
-});
-
-// SSE stream: GET /api/orders/stream?initData=...
-router.get('/stream', (req, res) => {
-    const rawInitData = req.query.initData;
-    const tgId = getTelegramUserId(rawInitData);
-
-    if (!tgId) {
-        return res.status(401).json({ error: 'Not authenticated' });
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-
-    if (!sseClients.has(tgId)) sseClients.set(tgId, new Set());
-    sseClients.get(tgId).add(res);
-
-    res.write(`data: ${JSON.stringify({ type: 'CONNECTED' })}\n\n`);
-
-    const heartbeat = setInterval(() => {
-        try { res.write(': ping\n\n'); } catch (_) { clearInterval(heartbeat); }
-    }, 25000);
-
-    const reconnectHint = setTimeout(() => {
-        try {
-            res.write(`data: ${JSON.stringify({ type: 'RECONNECT' })}\n\n`);
-        } catch (_) {}
-    }, 55000);
-
-    req.on('close', () => {
-        clearInterval(heartbeat);
-        clearTimeout(reconnectHint);
-        const clients = sseClients.get(tgId);
-        if (clients) {
-            clients.delete(res);
-            if (clients.size === 0) sseClients.delete(tgId);
-        }
-    });
 });
 
 export default router;

@@ -11,6 +11,7 @@ import { FinancePage } from './pages/admin/FinancePage';
 import { BroadcastPage } from './pages/admin/BroadcastPage';
 import { AccountPage } from './pages/admin/AccountPage';
 import { ResellerPage } from './pages/admin/ResellerPage';
+import { HolidaysPage } from './pages/admin/HolidaysPage';
 import { loginAdmin, logoutAdmin, isLoggedIn } from './adminApi';
 
 function LoginScreen({ onLoginSuccess }: { onLoginSuccess: () => void }) {
@@ -178,7 +179,7 @@ export const AdminContext = createContext<AdminContextType>({
 export const useAdmin = () => useContext(AdminContext);
 
 // ─── Page Type ─────────────────────────────────────────────────
-type Page = 'dashboard' | 'finance' | 'users' | 'chat' | 'orders' | 'deposits' | 'settings' | 'services' | 'withdrawals' | 'broadcast' | 'account' | 'resellers';
+type Page = 'dashboard' | 'finance' | 'users' | 'chat' | 'orders' | 'deposits' | 'settings' | 'services' | 'withdrawals' | 'broadcast' | 'account' | 'resellers' | 'holidays';
 
 const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -191,6 +192,7 @@ const NAV_ITEMS: { id: Page; label: string; icon: string }[] = [
   { id: 'broadcast', label: 'Broadcasting', icon: '📢' },
   { id: 'services', label: 'Services', icon: '⚡' },
   { id: 'resellers', label: 'Resellers', icon: '🌐' },
+  { id: 'holidays', label: 'Holiday Calendar', icon: '📅' },
   { id: 'settings', label: 'Settings', icon: '⚙️' },
 ];
 
@@ -207,6 +209,7 @@ const PAGE_TITLES: Record<Page, string> = {
   settings: 'App Settings',
   account: 'My Account',
   resellers: 'Reseller Management',
+  holidays: 'Holiday Calendar & Discount Management',
 };
 
 // ─── Main Admin App ────────────────────────────────────────────
@@ -249,6 +252,7 @@ export function AdminApp() {
       case 'settings': return <SettingsPage />;
       case 'account': return <AccountPage />;
       case 'resellers': return <ResellerPage />;
+      case 'holidays': return <HolidaysPage />;
       default: return <DashboardPage />;
     }
   };

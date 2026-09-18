@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getDeposits, updateDepositStatus, type AdminDeposit } from '../../adminApi';
+import { getDeposits, updateDepositStatus, resolveDeposit, type AdminDeposit } from '../../adminApi';
 import { StatusBadge } from './DashboardPage';
 import { useAdmin } from '../../AdminApp';
 
@@ -35,7 +35,7 @@ export function DepositsPage() {
     }
   }, [page, search, statusFilter]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, []);
 
   // Live Auto-Refresh effect
   useEffect(() => {
@@ -55,6 +55,22 @@ export function DepositsPage() {
     // If deposit is currently not successful, default updateBalance to true when changing
     const isCurrentSuccess = d.status === 'completed' || d.status === 'success';
     setUpdateBalance(!isCurrentSuccess);
+  };
+
+  const handleQuickResolve = async (d: AdminDeposit, action: 'completed' | 'failed') => {
+    setSavingStatus(true);
+    try {
+      const res = await resolveDeposit(d.id, action);
+      showToast('success', res.message || `Deposit #${d.id} marked as ${action}`);
+      if (selectedDeposit?.id === d.id) {
+        setSelectedDeposit(null);
+      }
+      load();
+    } catch (err: any) {
+      showToast('error', err.message || `Failed to resolve deposit #${d.id}`);
+    } finally {
+      setSavingStatus(false);
+    }
   };
 
   const handleStatusChange = async () => {
@@ -118,7 +134,27 @@ export function DepositsPage() {
               </span>
             </div>
 
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {mostRecent.status === 'pending' && (
+                <>
+                  <button
+                    className="btn btn--primary btn--sm"
+                    style={{ fontSize: 12, background: '#10b981', borderColor: '#10b981' }}
+                    disabled={savingStatus}
+                    onClick={() => handleQuickResolve(mostRecent, 'completed')}
+                  >
+                    ✓ Quick Approve (+{Number(mostRecent.amount).toFixed(2)} ETB)
+                  </button>
+                  <button
+                    className="btn btn--secondary btn--sm"
+                    style={{ fontSize: 12, color: '#ef4444' }}
+                    disabled={savingStatus}
+                    onClick={() => handleQuickResolve(mostRecent, 'failed')}
+                  >
+                    ✕ Quick Reject
+                  </button>
+                </>
+              )}
               <button
                 className="btn btn--secondary btn--sm"
                 onClick={() => navigate('users', { search: mostRecent.user_id, highlightUserId: mostRecent.user_id })}
@@ -131,7 +167,7 @@ export function DepositsPage() {
                 onClick={() => openStatusModal(mostRecent)}
                 style={{ fontSize: 12 }}
               >
-                ✏️ Quick Edit Status
+                ✏️ Edit Status
               </button>
             </div>
           </div>
@@ -282,12 +318,37 @@ export function DepositsPage() {
                   <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(d.created_at).toLocaleString()}</td>
                   <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{d.completed_at ? new Date(d.completed_at).toLocaleString() : '—'}</td>
                   <td>
-                    <button
-                      className="btn btn--secondary btn--sm"
-                      onClick={() => openStatusModal(d)}
-                    >
-                      ✏️ Status
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      {d.status === 'pending' && (
+                        <>
+                          <button
+                            className="btn btn--primary btn--sm"
+                            style={{ fontSize: 11, padding: '4px 8px', background: '#10b981', borderColor: '#10b981' }}
+                            disabled={savingStatus}
+                            onClick={() => handleQuickResolve(d, 'completed')}
+                            title="Approve & Credit Balance"
+                          >
+                            ✓ Approve
+                          </button>
+                          <button
+                            className="btn btn--secondary btn--sm"
+                            style={{ fontSize: 11, padding: '4px 8px', color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)' }}
+                            disabled={savingStatus}
+                            onClick={() => handleQuickResolve(d, 'failed')}
+                            title="Reject Deposit"
+                          >
+                            ✕ Reject
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="btn btn--secondary btn--sm"
+                        style={{ fontSize: 11, padding: '4px 8px' }}
+                        onClick={() => openStatusModal(d)}
+                      >
+                        ✏️ Status
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );

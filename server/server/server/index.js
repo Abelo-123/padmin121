@@ -45,89 +45,10 @@ const app = express();
                 )
             `);
 
-            // Ensure withdrawals table exists
-            await conn.execute(`
-                CREATE TABLE IF NOT EXISTS withdrawals (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    user_id VARCHAR(255) NOT NULL,
-                    amount DECIMAL(10, 2) NOT NULL,
-                    full_name VARCHAR(255) NOT NULL,
-                    bank_name VARCHAR(255) NOT NULL,
-                    account_number VARCHAR(255) NOT NULL,
-                    status VARCHAR(50) DEFAULT 'pending',
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            `);
-
-            // Ensure broadcasts table exists
-            await conn.execute(`
-                CREATE TABLE IF NOT EXISTS broadcasts (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    message TEXT NOT NULL,
-                    image_url VARCHAR(512) DEFAULT NULL,
-                    btn_text VARCHAR(255) DEFAULT 'Open App 🎵',
-                    btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/',
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            `);
-
-            // Ensure broadcast_messages table exists
-            await conn.execute(`
-                CREATE TABLE IF NOT EXISTS broadcast_messages (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    broadcast_id INT NOT NULL,
-                    tg_id VARCHAR(255) NOT NULL,
-                    telegram_message_id INT NOT NULL,
-                    status VARCHAR(50) DEFAULT 'sent',
-                    error_message TEXT DEFAULT NULL,
-                    custom_message TEXT DEFAULT NULL,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (broadcast_id) REFERENCES broadcasts(id) ON DELETE CASCADE
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            `);
-
-            // Alter tables to add new columns if they exist
-            try { await conn.execute("ALTER TABLE broadcasts ADD COLUMN btn_text VARCHAR(255) DEFAULT 'Open App 🎵'"); } catch (e) {}
-            try { await conn.execute("ALTER TABLE broadcasts ADD COLUMN btn_url VARCHAR(512) DEFAULT 'https://musical-caramel-cae47e.netlify.app/'"); } catch (e) {}
-            try { await conn.execute("ALTER TABLE broadcast_messages ADD COLUMN custom_message TEXT DEFAULT NULL"); } catch (e) {}
-
-
             // Ensure custom_description column exists in service_custom
             try {
                 await conn.execute('ALTER TABLE service_custom ADD COLUMN custom_description TEXT');
                 console.log('[Startup] Checked/Added custom_description column to service_custom table');
-            } catch (e) {}
-
-            // Ensure reseller_withdrawal_requests table exists
-            await conn.execute(`
-                CREATE TABLE IF NOT EXISTS reseller_withdrawal_requests (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    reseller_id VARCHAR(100) NOT NULL,
-                    local_id INT DEFAULT NULL,
-                    amount DECIMAL(10, 2) NOT NULL,
-                    bank_name VARCHAR(255) NOT NULL,
-                    account_number VARCHAR(255) NOT NULL,
-                    account_name VARCHAR(255),
-                    callback_url VARCHAR(512),
-                    status VARCHAR(50) DEFAULT 'pending',
-                    sent_at DATETIME DEFAULT NULL,
-                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-            `);
-            console.log('[Startup] reseller_withdrawal_requests table checked/created.');
-
-            // Auto-sync top_services_ids in settings table
-            try {
-                const [topRows] = await conn.execute(
-                    'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" AND setting_value IS NOT NULL AND setting_value != "" LIMIT 1'
-                );
-                if (topRows.length > 0 && topRows[0].setting_value) {
-                    await conn.execute(
-                        'UPDATE settings SET setting_value = ? WHERE setting_key = "top_services_ids"',
-                        [topRows[0].setting_value]
-                    );
-                    console.log('[Startup] Synced top_services_ids in settings:', topRows[0].setting_value);
-                }
             } catch (e) {}
         } finally {
             conn.release();
@@ -144,11 +65,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || (isProduction ? 3001 : 3002);
 
 // Middleware
-app.use(cors({
-    origin: '*',
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-bot-token', 'x-bot-id']
-}));
+app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

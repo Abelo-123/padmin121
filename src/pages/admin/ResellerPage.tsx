@@ -323,10 +323,10 @@ export function ResellerPage() {
             const canShowAmounts = r.online !== false || Boolean(r.notice) || r.health === 'degraded';
             return (
               <div key={r.id} style={{
-                background: r.online
+                background: canShowAmounts
                   ? 'linear-gradient(135deg, rgba(99,102,241,0.15), rgba(168,85,247,0.08))'
                   : 'rgba(255,255,255,0.03)',
-                border: `1px solid ${r.online ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.07)'}`,
+                border: `1px solid ${canShowAmounts ? 'rgba(99,102,241,0.35)' : 'rgba(255,255,255,0.07)'}`,
                 borderRadius: 16, padding: '20px 22px'
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>

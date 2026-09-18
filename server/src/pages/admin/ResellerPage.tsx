@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { getResellerBalances, getResellerWithdrawalRequests, markWithdrawalSent,
+import { getResellerBalances, getResellerWithdrawalRequests, markWithdrawalSent, updateResellerBalance,
   type ResellerBalance, type ResellerWithdrawalRequest } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
@@ -11,16 +11,129 @@ function fmtDate(d: string) {
   return new Date(d).toLocaleDateString('en-ET', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function StatusBadge({ status, online }: { status?: string; online?: boolean }) {
+function StatusBadge({ status, online, notice }: { status?: string; online?: boolean; notice?: string }) {
   if (online === false) {
     return <span style={{ background: 'rgba(239,68,68,0.15)', color: '#ef4444', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>🔴 Offline</span>;
+  }
+  if (notice) {
+    return <span style={{ background: 'rgba(234,179,8,0.15)', color: '#eab308', borderRadius: 6, padding: '3px 10px', fontSize: 11, fontWeight: 600 }}>⚠️ Cached / {notice}</span>;
   }
   const map: Record<string, { bg: string; color: string; label: string }> = {
     pending: { bg: 'rgba(234,179,8,0.15)',  color: '#eab308', label: '⏳ Pending' },
     sent:    { bg: 'rgba(34,197,94,0.15)',  color: '#22c55e', label: '✅ Sent' },
   };
-  const s = status ? (map[status.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status }) : { bg: '', color: '', label: '' };
+  const s = status ? (map[status.toLowerCase()] || { bg: 'rgba(255,255,255,0.07)', color: '#aaa', label: status }) : { bg: 'rgba(34,197,94,0.15)', color: '#22c55e', label: '🟢 Online' };
   return <span style={{ background: s.bg, color: s.color, borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 600 }}>{s.label}</span>;
+}
+
+// ─── Edit Amounts Modal ────────────────────────────────────────────
+function EditAmountsModal({
+  open,
+  reseller,
+  onSave,
+  onClose,
+}: {
+  open: boolean;
+  reseller: ResellerBalance | null;
+  onSave: (resellerId: string, balance: number, totalDeposit: number) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [balance, setBalance] = useState<string>('');
+  const [totalDeposit, setTotalDeposit] = useState<string>('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (reseller) {
+      setBalance(String(reseller.reseller_balance || 0));
+      setTotalDeposit(String(reseller.total_deposit || 0));
+    }
+  }, [reseller]);
+
+  if (!open || !reseller) return null;
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSave(reseller.id, parseFloat(balance) || 0, parseFloat(totalDeposit) || 0);
+      onClose();
+    } catch {} finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div style={{ background: '#13131a', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 20, padding: 28, width: '100%', maxWidth: 440, boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+          <div>
+            <h3 style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: 0 }}>✏️ Edit Reseller Amounts</h3>
+            <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', margin: '4px 0 0' }}>{reseller.name} ({reseller.id})</p>
+          </div>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.5)', fontSize: 20, cursor: 'pointer' }}>✕</button>
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          <div style={{ marginBottom: 16 }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: 6 }}>
+              💼 Balance (ETB)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              value={balance}
+              onChange={e => setBalance(e.target.value)}
+              style={{
+                width: '100%',
+                background: 'rgba(0,0,0,0.3)',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 10,
+                padding: '12px 14px',
+                color: '#6366f1',
+                fontSize: 16,
+                fontWeight: 700,
+                outline: 'none',
+              }}
+              required
+            />
+          </div>
+
+          <div style={{ marginBottom: 24 }}>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: 6 }}>
+              📥 Total Deposit (ETB)
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              value={totalDeposit}
+              onChange={e => setTotalDeposit(e.target.value)}
+              style={{
+                width: '100%',
+                background: 'rgba(0,0,0,0.3)',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 10,
+                padding: '12px 14px',
+                color: '#22c55e',
+                fontSize: 16,
+                fontWeight: 700,
+                outline: 'none',
+              }}
+              required
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button type="button" onClick={onClose} style={{ flex: 1, padding: '12px', borderRadius: 10, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className="btn btn--primary" style={{ flex: 1, padding: '12px', borderRadius: 10, fontSize: 14, fontWeight: 600, opacity: saving ? 0.6 : 1 }}>
+              {saving ? '⏳ Saving...' : '💾 Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 // ─── Confirm sent modal ────────────────────────────────────────────
@@ -71,6 +184,7 @@ export function ResellerPage() {
   const [loading, setLoading] = useState(true);
   const [markingId, setMarkingId] = useState<number | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ResellerWithdrawalRequest | null>(null);
+  const [editReseller, setEditReseller] = useState<ResellerBalance | null>(null);
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'sent'>('all');
 
   useEffect(() => { loadAll(); }, []);
@@ -88,6 +202,17 @@ export function ResellerPage() {
       showToast('error', 'Failed to load reseller data: ' + err.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleSaveAmounts(resellerId: string, balance: number, totalDeposit: number) {
+    try {
+      await updateResellerBalance(resellerId, balance, totalDeposit);
+      showToast('success', `Updated balance & total deposit for ${resellerId}!`);
+      setBalances(prev => prev.map(r => r.id === resellerId ? { ...r, reseller_balance: balance, total_deposit: totalDeposit } : r));
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to update reseller amounts');
+      throw err;
     }
   }
 
@@ -132,23 +257,73 @@ export function ResellerPage() {
                   <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 2 }}>{r.name}</div>
                   <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>{r.id}</div>
                 </div>
-                <StatusBadge online={r.online} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    onClick={() => setEditReseller(r)}
+                    style={{
+                      background: 'rgba(99,102,241,0.2)',
+                      border: '1px solid rgba(99,102,241,0.4)',
+                      color: '#818cf8',
+                      borderRadius: 8,
+                      padding: '4px 10px',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4
+                    }}
+                  >
+                    ✏️ Edit
+                  </button>
+                  <StatusBadge online={r.online} notice={r.notice} />
+                </div>
               </div>
 
               {r.online ? (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px' }}>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>💼 Balance</div>
+                  <div
+                    onClick={() => setEditReseller(r)}
+                    title="Click to edit balance"
+                    style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
+                  >
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+                      <span>💼 Balance</span>
+                      <span style={{ fontSize: 10, color: '#6366f1' }}>✏️</span>
+                    </div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: '#6366f1' }}>{fmtETB(r.reseller_balance || 0)}</div>
                   </div>
-                  <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px' }}>
-                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>📥 Total Deposit</div>
+                  <div
+                    onClick={() => setEditReseller(r)}
+                    title="Click to edit total deposit"
+                    style={{ background: 'rgba(0,0,0,0.2)', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', transition: 'background 0.2s' }}
+                  >
+                    <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginBottom: 4, display: 'flex', justifyContent: 'space-between' }}>
+                      <span>📥 Total Deposit</span>
+                      <span style={{ fontSize: 10, color: '#22c55e' }}>✏️</span>
+                    </div>
                     <div style={{ fontSize: 16, fontWeight: 700, color: '#22c55e' }}>{fmtETB(r.total_deposit || 0)}</div>
                   </div>
                 </div>
               ) : (
-                <div style={{ color: 'rgba(239,68,68,0.6)', fontSize: 12, marginTop: 8 }}>
-                  ❌ {r.error || 'Could not connect to panel'}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                  <div style={{ color: 'rgba(239,68,68,0.6)', fontSize: 12 }}>
+                    ❌ {r.error || 'Could not connect to panel'}
+                  </div>
+                  <button
+                    onClick={() => setEditReseller(r)}
+                    style={{
+                      background: 'rgba(255,255,255,0.06)',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      color: 'rgba(255,255,255,0.7)',
+                      borderRadius: 6,
+                      padding: '4px 10px',
+                      fontSize: 11,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    ✏️ Manual Edit
+                  </button>
                 </div>
               )}
             </div>
@@ -160,6 +335,14 @@ export function ResellerPage() {
           </button>
         </div>
       </section>
+
+      {/* Edit amounts modal */}
+      <EditAmountsModal
+        open={!!editReseller}
+        reseller={editReseller}
+        onSave={handleSaveAmounts}
+        onClose={() => setEditReseller(null)}
+      />
 
       {/* ── Withdrawal Requests ── */}
       <section>

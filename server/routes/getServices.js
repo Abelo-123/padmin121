@@ -67,7 +67,6 @@ router.get('/', async (req, res) => {
 
         const now = Date.now();
         
-        // Handle Top Services category from settings
         if (reqCategory === 'Top Services') {
             const [topServicesRow] = await pool.execute(
                 'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
@@ -84,7 +83,6 @@ router.get('/', async (req, res) => {
             return res.json(filterServices(cachedServices, filterParams));
         }
 
-        // 1. Fetch raw services from GodOfPanel (with 15s timeout)
         const controller = new AbortController();
         const fetchTimeout = setTimeout(() => controller.abort(), 15000);
         let response;
@@ -107,7 +105,6 @@ router.get('/', async (req, res) => {
             throw new Error('Invalid response format from provider');
         }
 
-        // 2. Fetch rate multiplier from DB
         const [settingsRows] = await pool.execute(
             'SELECT setting_value FROM settings WHERE setting_key = "rate_multiplier"'
         );
@@ -116,7 +113,6 @@ router.get('/', async (req, res) => {
             rateMultiplier = parseFloat(settingsRows[0].setting_value) || 55.0;
         }
 
-        // 3. Fetch manual service adjustments and custom pricing from DB
         let adjustmentsMap = {};
         let customPricingMap = {};
         try {
@@ -142,7 +138,6 @@ router.get('/', async (req, res) => {
             console.log('[get_services] Note: service_custom table might be missing.');
         }
 
-        // 4. Transform services
         const finalServices = rawServices.map(svc => {
             const numericRate = parseFloat(svc.rate) || 0;
             const baseRate = numericRate * rateMultiplier;
@@ -182,7 +177,6 @@ router.get('/', async (req, res) => {
             };
         });
 
-        // Update Cache
         cachedServices = finalServices;
         lastCacheTime = now;
         
@@ -195,7 +189,6 @@ router.get('/', async (req, res) => {
             return res.json(filterServices(cachedServices, filterParams));
         }
 
-        // Fallback: Query local database service_custom so endpoint NEVER returns 500!
         try {
             const [customRows] = await pool.execute('SELECT service_id, custom_rate, profit_margin, is_enabled, custom_description FROM service_custom');
             const fallbackServices = customRows.map(row => ({

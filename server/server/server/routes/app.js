@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getTelegramUserId } from '../lib/auth.js';
+import { getTelegramUserId, getTelegramUser } from '../lib/auth.js';
 import { notifyNewUser } from '../lib/notify.js';
 
 const router = Router();
@@ -8,10 +8,7 @@ const router = Router();
 // get_settings
 router.get('/settings', async (req, res) => {
     try {
-        let [rows] = await pool.execute(
-            'SELECT setting_key, setting_value FROM settings'
-        );
-
+        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings');
         const settings = {
             rateMultiplier: 55,
             discountPercent: 0,
@@ -19,14 +16,10 @@ router.get('/settings', async (req, res) => {
             maintenanceMode: false,
             userCanOrder: true,
             marqueeText: 'Welcome to Paxyo SMM!',
-            topServicesIds: ''
+            topServicesIds: []
         };
         
-        const seenKeys = new Set();
         rows.forEach(row => {
-            if (seenKeys.has(row.setting_key)) return;
-            seenKeys.add(row.setting_key);
-
             if (row.setting_key === 'rate_multiplier') settings.rateMultiplier = parseFloat(row.setting_value) || 55;
             if (row.setting_key === 'discount_percent') settings.discountPercent = parseFloat(row.setting_value) || 0;
             if (row.setting_key === 'holiday_name') settings.holidayName = row.setting_value;
@@ -34,14 +27,27 @@ router.get('/settings', async (req, res) => {
             if (row.setting_key === 'user_can_order') settings.userCanOrder = (row.setting_value === '1' || row.setting_value === 'true');
             if (row.setting_key === 'marquee_text') settings.marqueeText = row.setting_value;
             if (row.setting_key === 'top_services_ids') {
-                settings.topServicesIds = row.setting_value || '';
+                settings.topServicesIds = row.setting_value
+                    ? row.setting_value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n))
+                    : [];
             }
         });
+
+        // Always check if there is an active holiday in the holidays table
+        try {
+            const [activeHolidays] = await pool.execute("SELECT name, discount_percent FROM holidays WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+            if (activeHolidays.length > 0) {
+                settings.discountPercent = parseFloat(activeHolidays[0].discount_percent) || 0;
+                settings.holidayName = activeHolidays[0].name || '';
+            }
+        } catch (hErr) {
+            console.error('[GET /settings] Active holiday check notice:', hErr.message);
+        }
 
         return res.json(settings);
     } catch (err) {
         console.error(err);
-        return res.json({ rateMultiplier: 55, discountPercent: 0, holidayName: '', maintenanceMode: false, userCanOrder: true, marqueeText: '', topServicesIds: '' });
+        return res.json({ rateMultiplier: 55, discountPercent: 0, holidayName: '', maintenanceMode: false, userCanOrder: true, marqueeText: '', topServicesIds: [] });
     }
 });
 
@@ -49,7 +55,7 @@ router.get('/settings', async (req, res) => {
 router.get('/recommended', async (req, res) => {
     try {
         const [rows] = await pool.execute(
-            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids" LIMIT 1'
+            'SELECT setting_value FROM settings WHERE setting_key = "top_services_ids"'
         );
         if (rows.length > 0 && rows[0].setting_value) {
             const ids = rows[0].setting_value
@@ -99,7 +105,8 @@ router.post('/alerts/mark-read', async (req, res) => {
 // auth (for telegram_auth.php)
 router.post('/auth', async (req, res) => {
     const { initData } = req.body;
-    const tgId = getTelegramUserId(initData);
+    const tgUser = getTelegramUser(initData);
+    const tgId = tgUser?.id ? String(tgUser.id) : null;
     
     if (!tgId) return res.status(401).json({ success: false });
 

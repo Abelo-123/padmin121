@@ -5,8 +5,6 @@
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getTelegramUserId } from '../lib/auth.js';
-import Chapa from '../lib/chapa.js';
 import { notifyDeposit } from '../lib/notify.js';
 
 const router = Router();
@@ -18,6 +16,7 @@ router.post('/', async (req, res) => {
         const { tx_ref: txRef, amount: rawAmount, chapa_ref: chapaRef, initData } = req.body;
         const amount = parseFloat(rawAmount) || 0;
 
+        // ─── Authenticate user ───────────────────────────────
         const tgId = getTelegramUserId(initData);
         if (!tgId) {
             conn.release();

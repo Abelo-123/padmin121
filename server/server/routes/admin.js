@@ -982,6 +982,18 @@ router.get('/reseller/list-balances', async (req, res) => {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
             });
+
+            // Fallback request if primary endpoint returns rate limit or non-200
+            if (!r.ok) {
+                try {
+                    const fallbackR = await fetch(`${reseller.url}/api/admin/reseller/public-status?key=${reseller.apiKey}`, {
+                        headers,
+                        signal: controller.signal
+                    });
+                    if (fallbackR.ok) r = fallbackR;
+                } catch (fbErr) {}
+            }
+
             clearTimeout(timeoutId);
             if (r.ok) {
                 const data = await r.json();

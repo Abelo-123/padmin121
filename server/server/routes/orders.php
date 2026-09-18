@@ -12,9 +12,73 @@ require_once __DIR__ . '/services.php'; // For getCachedData and fetchUpstreamSe
 // Enforce authentication helper
 function getAuthUserIdFromRequest($requestData) {
     $initData = isset($requestData['initData']) ? $requestData['initData'] : '';
-    $tgId = getTelegramUserId($initData);
+    if (empty($initData)) {
+        if (isset($_GET['initData']) && !empty($_GET['initData'])) {
+            $initData = $_GET['initData'];
+        } elseif (isset($_POST['initData']) && !empty($_POST['initData'])) {
+            $initData = $_POST['initData'];
+        } elseif (isset($_SERVER['HTTP_AUTHORIZATION'])) {
+            $initData = str_replace('Bearer ', '', $_SERVER['HTTP_AUTHORIZATION']);
+        } elseif (isset($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'])) {
+            $initData = $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'];
+        }
+    }
+    
+    $tgId = null;
+    if (!empty($initData)) {
+        if (is_array($initData)) {
+            if (isset($initData['user']['id'])) {
+                $tgId = (string)$initData['user']['id'];
+            } elseif (isset($initData['user']) && (is_numeric($initData['user']) || is_string($initData['user']))) {
+                $tgId = (string)$initData['user'];
+            } elseif (isset($initData['id'])) {
+                $tgId = (string)$initData['id'];
+            } elseif (isset($initData['user_id'])) {
+                $tgId = (string)$initData['user_id'];
+            } elseif (isset($initData['tg_id'])) {
+                $tgId = (string)$initData['tg_id'];
+            }
+        } elseif (is_string($initData)) {
+            $tgId = getTelegramUserId($initData);
+        }
+    }
+
+    if (!$tgId && isset($requestData['user_id']) && !empty($requestData['user_id'])) {
+        $tgId = (string)$requestData['user_id'];
+    }
+    if (!$tgId && isset($requestData['tg_id']) && !empty($requestData['tg_id'])) {
+        $tgId = (string)$requestData['tg_id'];
+    }
+    if (!$tgId && isset($requestData['user']['id']) && !empty($requestData['user']['id'])) {
+        $tgId = (string)$requestData['user']['id'];
+    }
+    if (!$tgId && isset($requestData['user']) && (is_numeric($requestData['user']) || is_string($requestData['user']))) {
+        $tgId = (string)$requestData['user'];
+    }
+    if (!$tgId && isset($_GET['user_id']) && !empty($_GET['user_id'])) {
+        $tgId = (string)$_GET['user_id'];
+    }
+    if (!$tgId && isset($_GET['tg_id']) && !empty($_GET['tg_id'])) {
+        $tgId = (string)$_GET['tg_id'];
+    }
+    if (!$tgId && isset($_POST['user_id']) && !empty($_POST['user_id'])) {
+        $tgId = (string)$_POST['user_id'];
+    }
+    if (!$tgId && isset($_POST['tg_id']) && !empty($_POST['tg_id'])) {
+        $tgId = (string)$_POST['tg_id'];
+    }
+    if (!$tgId && isset($_SERVER['HTTP_X_USER_ID']) && !empty($_SERVER['HTTP_X_USER_ID'])) {
+        $tgId = (string)$_SERVER['HTTP_X_USER_ID'];
+    }
     if (!$tgId) {
-        $tgId = isset($requestData['user_id']) ? $requestData['user_id'] : null;
+        if (session_status() === PHP_SESSION_NONE) {
+            @session_start();
+        }
+        if (isset($_SESSION['user_id']) && !empty($_SESSION['user_id'])) {
+            $tgId = (string)$_SESSION['user_id'];
+        } elseif (isset($_SESSION['tg_id']) && !empty($_SESSION['tg_id'])) {
+            $tgId = (string)$_SESSION['tg_id'];
+        }
     }
     return $tgId;
 }
@@ -119,7 +183,7 @@ if ($route === '/orders/stream') {
 }
 
 // ─── ROUTE: /orders/place (POST) ──────────────────────────────────────────
-if ($route === '/orders/place') {
+if ($route === '/orders/place' || $route === '/place') {
     try {
         $tgId = getAuthUserIdFromRequest($requestData);
         if (!$tgId) {
@@ -262,7 +326,7 @@ if ($route === '/orders/place') {
         // 7. Insert Order
         $stmt = $pdo->prepare("
             INSERT INTO orders 
-            (user_id, service_id, service_name, link, target_link, quantity, api_order_id, cost, status, created_at) 
+            (user_id, service_id, service_name, link, target_link, quantity, api_order_id, charge, status, created_at) 
             VALUES (:user_id, :service_id, :service_name, :link, :target_link, :quantity, :api_order_id, :charge, 'pending', NOW())
         ");
         $stmt->execute([
@@ -308,7 +372,7 @@ if ($route === '/orders/place') {
 }
 
 // ─── ROUTE: /orders/list (POST) ───────────────────────────────────────────
-if ($route === '/orders/list') {
+if ($route === '/orders/list' || $route === '/list') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);
@@ -326,7 +390,7 @@ if ($route === '/orders/list') {
             $r['service_id'] = (int)$r['service_id'];
             $r['api_order_id'] = (int)$r['api_order_id'];
             $r['quantity'] = (int)$r['quantity'];
-            $r['cost'] = (float)$r['cost'];
+            $r['charge'] = isset($r['charge']) ? (float)$r['charge'] : (isset($r['reseller_cost']) ? (float)$r['reseller_cost'] : 0.0);
             $r['start_count'] = (int)$r['start_count'];
             $r['remains'] = (int)$r['remains'];
         }
@@ -339,7 +403,7 @@ if ($route === '/orders/list') {
 }
 
 // ─── ROUTE: /orders/status (POST Sync check) ──────────────────────────────
-if ($route === '/orders/status') {
+if ($route === '/orders/status' || $route === '/status') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);
@@ -349,7 +413,7 @@ if ($route === '/orders/status') {
 
     try {
         $stmt = $pdo->prepare("
-            SELECT id, api_order_id, cost, quantity, status 
+            SELECT id, api_order_id, charge, quantity, status 
             FROM orders 
             WHERE user_id = :user_id AND status IN ('pending', 'in_progress', 'processing')
         ");
@@ -392,12 +456,12 @@ if ($route === '/orders/status') {
                 if ($order['status'] !== $newStatus) {
                     $refundAmt = 0.0;
                     if (in_array($newStatus, $terminalStatuses)) {
-                        $refundAmt = (float)$order['cost'];
+                        $refundAmt = (float)$order['charge'];
                     } elseif ($newStatus === 'partial') {
                         $remains = (int)(isset($info['remains']) ? $info['remains'] : 0);
                         $quantity = (int)$order['quantity'];
                         if ($remains > 0 && $quantity > 0) {
-                            $refundAmt = ($remains / $quantity) * (float)$order['cost'];
+                            $refundAmt = ($remains / $quantity) * (float)$order['charge'];
                         }
                     }
 
@@ -436,7 +500,7 @@ if ($route === '/orders/status') {
 }
 
 // ─── ROUTE: /orders/refill (POST) ─────────────────────────────────────────
-if ($route === '/orders/refill') {
+if ($route === '/orders/refill' || $route === '/refill') {
     $tgId = getAuthUserIdFromRequest($requestData);
     if (!$tgId) {
         http_response_code(401);

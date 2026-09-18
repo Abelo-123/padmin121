@@ -26,11 +26,13 @@ router.post('/', async (req, res) => {
             return res.json({ success: false, error: `Maximum deposit is ${MAX_DEPOSIT.toLocaleString()} ETB` });
         }
 
+        // ─── Authenticate user via Telegram initData ─────────
         const tgId = getTelegramUserId(initData);
         if (!tgId) {
             return res.json({ success: false, error: 'User not authenticated' });
         }
 
+        // ─── Find or create user ─────────────────────────────
         let [users] = await pool.execute('SELECT * FROM auth WHERE tg_id = ?', [tgId]);
         let user = users[0];
 
@@ -44,6 +46,7 @@ router.post('/', async (req, res) => {
         }
 
         if (txRef) {
+            // Check if tx_ref already exists (idempotent)
             const [existing] = await pool.execute('SELECT id FROM deposits WHERE tx_ref = ?', [txRef]);
 
             if (existing[0]) {
@@ -89,6 +92,7 @@ router.post('/', async (req, res) => {
         if (result.success && result.data?.checkout_url) {
             const checkoutUrl = result.data.checkout_url;
 
+            // Save checkout_url in DB
             await pool.execute('UPDATE deposits SET checkout_url = ? WHERE tx_ref = ?', [
                 checkoutUrl,
                 generatedTxRef,

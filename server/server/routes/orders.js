@@ -1,16 +1,19 @@
 import { Router } from 'express';
 import pool from '../config/database.js';
-import { getTelegramUserId } from '../lib/auth.js';
+import { getTelegramUserId, getAuthUserIdFromRequest } from '../lib/auth.js';
 import { notifyNewOrder } from '../lib/notify.js';
+import { getBotIdFromRequest } from '../lib/bot.js';
 
 const router = Router();
 
-// placeOrder: POST /api/orders/place
-router.post('/place', async (req, res) => {
+// placeOrder: POST /api/orders/place or /api/place
+router.post(['/place', '/'], async (req, res, next) => {
+    // If request path is root of router and not /place, let express match next if route is /list or /status
+    if (req.path === '/' && req.baseUrl !== '/api/place') return next();
     try {
-        const { service, link, quantity, initData, answer_number, comments } = req.body;
+        const { service, link, quantity, answer_number, comments } = req.body;
         
-        const tgId = getTelegramUserId(initData);
+        const tgId = getAuthUserIdFromRequest(req);
         if (!tgId) {
             return res.status(401).json({ success: false, error: 'User not authenticated' });
         }
@@ -49,7 +52,25 @@ router.post('/place', async (req, res) => {
             // Calculate cost
             const unitRateUsd = parseFloat(serviceData.rate);
             const totalCostUsd = unitRateUsd * (quantity / 1000);
-            const totalCostEtb = totalCostUsd * rateMultiplier;
+            let totalCostEtb = totalCostUsd * rateMultiplier;
+
+            // Apply active holiday discount if active
+            let discountPercent = 0;
+            try {
+                const [activeHolidays] = await conn.execute("SELECT discount_percent FROM holidays WHERE status = 'active' ORDER BY id DESC LIMIT 1");
+                if (activeHolidays.length > 0) {
+                    discountPercent = parseFloat(activeHolidays[0].discount_percent) || 0;
+                } else {
+                    const [discRows] = await conn.execute('SELECT setting_value FROM settings WHERE setting_key = "discount_percent"');
+                    if (discRows.length > 0) discountPercent = parseFloat(discRows[0].setting_value) || 0;
+                }
+            } catch (hErr) {
+                console.error('[place_order] Holiday discount calculation notice:', hErr.message);
+            }
+
+            if (discountPercent > 0) {
+                totalCostEtb = totalCostEtb * (1 - (discountPercent / 100));
+            }
 
             if (parseFloat(user.balance) < totalCostEtb) {
                 await conn.rollback();
@@ -129,9 +150,9 @@ router.post('/place', async (req, res) => {
 });
 
 // getOrders
-router.post('/list', async (req, res) => {
-    const { initData } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/list', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/list') return next();
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
@@ -147,9 +168,9 @@ router.post('/list', async (req, res) => {
 });
 
 // checkOrderStatus
-router.post('/status', async (req, res) => {
-    const { initData } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/status', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/status') return next();
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {
@@ -185,9 +206,10 @@ router.post('/status', async (req, res) => {
 });
 
 // requestRefill
-router.post('/refill', async (req, res) => {
-    const { initData, order_id } = req.body;
-    const tgId = getTelegramUserId(initData);
+router.post(['/refill', '/'], async (req, res, next) => {
+    if (req.path === '/' && req.baseUrl !== '/api/refill') return next();
+    const { order_id } = req.body;
+    const tgId = getAuthUserIdFromRequest(req);
     if (!tgId) return res.status(401).json({ error: 'Not authenticated' });
 
     try {

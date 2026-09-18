@@ -1,6 +1,6 @@
 <?php
 /**
- * Telegramdfgdf sdddignature validation utility
+ * Telegram signature validation utility
  */
 
 require_once __DIR__ . '/config.php';
@@ -13,7 +13,7 @@ function getTelegramUser($initData) {
     }
 
     try {
-        // Parse theff query string parameters
+        // Parse the query string parameters
         parse_str($initData, $params);
         
         $hash = isset($params['hash']) ? $params['hash'] : null;
@@ -29,7 +29,6 @@ function getTelegramUser($initData) {
         }
 
         unset($params['hash']);
-        unset($params['signature']);
         
         // Sort parameters alphabetically
         ksort($params);

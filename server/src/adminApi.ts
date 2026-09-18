@@ -42,7 +42,6 @@ async function adminFetch<T>(endpoint: string, options?: RequestInit): Promise<T
 
   if (res.status === 401) {
     logoutAdmin();
-    window.location.reload();
     throw new Error('Unauthorized');
   }
 
@@ -208,6 +207,15 @@ export async function updateDepositStatus(
     method: 'POST',
     body: JSON.stringify({ deposit_id: depositId, status, update_balance: updateBalance }),
   });
+}
+
+export async function resolveDeposit(
+  depositId: number,
+  action: 'completed' | 'failed'
+): Promise<{ success: boolean; status?: string; new_balance?: number; message?: string }> {
+  const status = action === 'completed' ? 'completed' : 'failed';
+  const updateBalance = action === 'completed';
+  return updateDepositStatus(depositId, status, updateBalance);
 }
 
 // ─── Settings ───────────────────────────────────────────────────
@@ -481,6 +489,7 @@ export interface ResellerBalance {
   total_deposit?: number;
   online: boolean;
   error?: string;
+  notice?: string;
 }
 
 export interface ResellerWithdrawalRequest {
@@ -509,5 +518,52 @@ export async function markWithdrawalSent(id: number): Promise<{ success: boolean
   return adminFetch<{ success: boolean; message?: string }>('/admin/reseller/withdrawal-request/mark-sent', {
     method: 'POST',
     body: JSON.stringify({ id }),
+  });
+}
+
+export async function updateResellerBalance(
+  resellerId: string,
+  resellerBalance: number,
+  totalDeposit: number
+): Promise<{ success: boolean; message?: string }> {
+  return adminFetch<{ success: boolean; message?: string }>('/admin/reseller/update-balances', {
+    method: 'POST',
+    body: JSON.stringify({
+      reseller_id: resellerId,
+      reseller_balance: resellerBalance,
+      total_deposit: totalDeposit
+    }),
+  });
+}
+
+// ─── Holidays & Calendar API ──────────────────────────────────────
+import type { Holiday } from './types';
+
+export async function getHolidays(): Promise<{ success: boolean; holidays: Holiday[] }> {
+  return adminFetch<{ success: boolean; holidays: Holiday[] }>('/admin/holidays');
+}
+
+export async function saveHoliday(holiday: Partial<Holiday>): Promise<{ success: boolean }> {
+  return adminFetch<{ success: boolean }>('/admin/holidays', {
+    method: 'POST',
+    body: JSON.stringify(holiday),
+  });
+}
+
+export async function deleteHoliday(id: number): Promise<{ success: boolean }> {
+  return adminFetch<{ success: boolean }>(`/admin/holidays/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function toggleHolidayStatus(id: number): Promise<{ success: boolean; status: 'active' | 'inactive' }> {
+  return adminFetch<{ success: boolean; status: 'active' | 'inactive' }>(`/admin/holidays/${id}/toggle`, {
+    method: 'POST',
+  });
+}
+
+export async function seedHolidayPresets(): Promise<{ success: boolean; added: number; message: string }> {
+  return adminFetch<{ success: boolean; added: number; message: string }>('/admin/holidays/seed-presets', {
+    method: 'POST',
   });
 }

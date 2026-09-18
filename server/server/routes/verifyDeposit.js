@@ -31,10 +31,11 @@ router.post('/', async (req, res) => {
 
         await conn.beginTransaction();
 
-        // Lock deposit
+        // Lock deposit — MUST match both tx_ref AND the authenticated user_id
+        // This prevents any user from verifying (and stealing) someone else's deposit
         const [pendingDeposits] = await conn.execute(
-            "SELECT * FROM deposits WHERE tx_ref = ? AND status = 'pending' FOR UPDATE",
-            [txRef]
+            "SELECT * FROM deposits WHERE tx_ref = ? AND user_id = ? AND status = 'pending' FOR UPDATE",
+            [txRef, tgId]
         );
         const deposit = pendingDeposits[0];
 
@@ -75,7 +76,7 @@ router.post('/', async (req, res) => {
 
         const chapaStatus = (result.data?.status ?? '').toLowerCase();
 
-        if (result.success && (chapaStatus === 'success' || chapaStatus === 'paid')) {
+        if (result.paymentConfirmed) {
             const verifiedAmount = parseFloat(result.data?.amount) || deposit.amount;
             const chapaRef = result.data?.reference || '';
             const responseJson = JSON.stringify(result.raw);

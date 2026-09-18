@@ -19,6 +19,7 @@ import getCategoriesRouter from './routes/getCategories.js';
 import adminRouter from './routes/admin.js';
 import pool from './config/database.js';
 import testNotifyRouter from './routes/testNotify.js';
+import { getBotIdFromRequest } from './lib/bot.js';
 
 const app = express();
 
@@ -61,13 +62,14 @@ const app = express();
 // cPanel/Passenger priority: Always use process.env.PORT if provided.
 // On cPanel, this is usually a path to a socket, not a number.
 // Use 3002 in development, 3001 in production
-const isProduction = process.env.NODE_ENV === 'production';
-const PORT = process.env.PORT || (isProduction ? 3001 : 3002);
+const PORT = process.env.PORT || 3002;
 
 // Middleware
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+
 
 // Healthcheck
 app.get('/api/health', (req, res) => {
@@ -87,11 +89,30 @@ app.use('/api/deposits', getDepositsRouter);
 app.use('/api/balance', getBalanceRouter);
 app.use('/api/services', getServicesRouter);
 app.use('/api/orders', ordersRouter);
+app.use('/api/place', ordersRouter);
+app.use('/api/list', ordersRouter);
+app.use('/api/status', ordersRouter);
+app.use('/api/refill', ordersRouter);
 app.use('/api/app', appRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api/categories', getCategoriesRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/test', testNotifyRouter);
+
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Serve static frontend build
+app.use(express.static(path.join(__dirname, '..', 'dist')));
+app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) return next();
+    res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'), (err) => {
+        if (err) next();
+    });
+});
 
 // Start server
 const startServer = (port) => {

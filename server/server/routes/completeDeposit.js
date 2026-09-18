@@ -5,6 +5,8 @@
  */
 import { Router } from 'express';
 import pool from '../config/database.js';
+import Chapa from '../lib/chapa.js';
+import { getTelegramUserId } from '../lib/auth.js';
 import { notifyDeposit } from '../lib/notify.js';
 
 const router = Router();
@@ -32,29 +34,15 @@ router.post('/', async (req, res) => {
 
         // Lock deposit row
         const [deposits] = await conn.execute(
-            'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
-            [txRef]
+            'SELECT * FROM deposits WHERE tx_ref = ? AND user_id = ? FOR UPDATE',
+            [txRef, tgId]
         );
         let deposit = deposits[0];
 
-        // If deposit doesn't exist in DB, create it
         if (!deposit) {
-            if (amount > 0) {
-                await conn.execute(
-                    "INSERT INTO deposits (user_id, amount, tx_ref, status) VALUES (?, ?, ?, 'pending')",
-                    [tgId, amount, txRef]
-                );
-
-                const [newDeposits] = await conn.execute(
-                    'SELECT * FROM deposits WHERE tx_ref = ? FOR UPDATE',
-                    [txRef]
-                );
-                deposit = newDeposits[0];
-            } else {
-                await conn.rollback();
-                conn.release();
-                return res.json({ success: false, error: 'Deposit not found' });
-            }
+            await conn.rollback();
+            conn.release();
+            return res.json({ success: false, error: 'Deposit not found or does not belong to this user' });
         }
 
         // Already completed — prevent double-crediting
