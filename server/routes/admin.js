@@ -1159,100 +1159,292 @@ async function fetchResellerStatus(reseller, localSettings) {
 }
 
 router.get('/reseller/list-balances', async (req, res) => {
+    const CACHE_TTL = parseInt(process.env.RESELLER_CACHE_TTL || '300', 10);
+    const RATE_LIMIT_BACKOFF = parseInt(process.env.RESELLER_RATE_LIMIT_BACKOFF || '300', 10);
 
     const resellers = [
-        {
-            id: 'primore',
-            name: 'Primora Admin',
-            url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
-            apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '7aed775ad8b88b50a1706db2f35c5eaf'
-        }
+      {
+        id: 'primore',
+        name: 'Primora Admin',
+        url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+        apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || ''
+      }
     ];
 
     let localSettings = {};
+
     try {
-        const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE "reseller_%"');
-        rows.forEach(r => { localSettings[r.setting_key] = r.setting_value; });
-    } catch (err) {
-        console.error('[reseller] Failed to load local settings:', err.message);
-    }
+      const [rows] = await pool.execute(
+        "SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE 'reseller_%' OR setting_key = 'total_deposit'"
+      );
+
+      rows.forEach((r) => {
+        localSettings[r.setting_key] = r.setting_value;
+      });
+    } catch (e) {}
 
     const results = [];
+
     for (const reseller of resellers) {
-        const result = await fetchResellerStatus(reseller, localSettings);
-        results.push(result);
+      const cacheKeyBalance = `reseller_balance_${reseller.id}`;
+      const cacheKeyDeposit = `reseller_total_deposit_${reseller.id}`;
+      const cacheKeyTs = `reseller_cache_ts_${reseller.id}`;
+
+      const rawCachedBalance = localSettings[cacheKeyBalance] !== undefined
+        ? localSettings[cacheKeyBalance]
+        : localSettings['reseller_balance'];
+
+      const rawCachedDeposit = localSettings[cacheKeyDeposit] !== undefined
+        ? localSettings[cacheKeyDeposit]
+        : (localSettings['total_deposit'] !== undefined
+          ? localSettings['total_deposit']
+          : localSettings['reseller_total_deposit']);
+
+      const rawCachedTs = localSettings[cacheKeyTs];
+
+      const parsedCachedBalance = rawCachedBalance !== undefined
+        ? parseFloat(rawCachedBalance)
+        : NaN;
+
+      const parsedCachedDeposit = rawCachedDeposit !== undefined
+        ? parseFloat(rawCachedDeposit)
+        : NaN;
+
+      const parsedCachedTs = rawCachedTs !== undefined
+        ? parseInt(rawCachedTs, 10)
+        : 0;
+
+      const cachedBalance = Number.isFinite(parsedCachedBalance)
+        ? parsedCachedBalance
+        : undefined;
+
+      const cachedDeposit = Number.isFinite(parsedCachedDeposit)
+        ? parsedCachedDeposit
+        : undefined;
+
+      const cachedTs = Number.isFinite(parsedCachedTs)
+        ? parsedCachedTs
+        : 0;
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const backoffActive = cachedTs > nowSec;
+      const cacheValid = !backoffActive
+        && cachedBalance !== undefined
+        && (nowSec - cachedTs) < CACHE_TTL;
+
+      if (backoffActive) {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: cachedBalance !== undefined ? cachedBalance : 0,
+          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+          online: cachedBalance !== undefined,
+          notice: cachedBalance !== undefined
+            ? 'Rate Limited (Using Cached Balance)'
+            : 'Rate Limited (Backoff)',
+          health: 'degraded'
+        });
+        continue;
+      }
+
+      if (cacheValid) {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: cachedBalance,
+          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+          online: true,
+          notice: 'Cached'
+        });
+        continue;
+      }
+
+      let fetchSuccess = false;
+      let fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
+      let fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
+      let errorMsg = '';
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+        const r = await fetch(
+          `${reseller.url}/api/admin/reseller/deposit/public-status?key=${encodeURIComponent(reseller.apiKey)}`,
+          {
+            headers: {
+              'x-api-key': reseller.apiKey
+            },
+            signal: controller.signal
+          }
+        );
+
+        clearTimeout(timeoutId);
+
+        if (r.ok) {
+          const data = await r.json();
+
+          fetchedBalance = data.reseller_balance !== undefined
+            ? parseFloat(data.reseller_balance)
+            : (cachedBalance !== undefined ? cachedBalance : 0);
+
+          fetchedDeposit = data.total_deposit !== undefined
+            ? parseFloat(data.total_deposit)
+            : (cachedDeposit !== undefined ? cachedDeposit : 0);
+
+          if (!Number.isFinite(fetchedBalance)) {
+            fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
+          }
+
+          if (!Number.isFinite(fetchedDeposit)) {
+            fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
+          }
+
+          fetchSuccess = true;
+
+          try {
+            await pool.execute(
+              `INSERT INTO settings (setting_key, setting_value)
+               VALUES (?, ?), (?, ?), (?, ?), (?, ?)
+               ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+              [
+                cacheKeyBalance, String(fetchedBalance),
+                cacheKeyDeposit, String(fetchedDeposit),
+                'total_deposit', String(fetchedDeposit),
+                cacheKeyTs, String(nowSec)
+              ]
+            );
+          } catch (e) {}
+        } else {
+          errorMsg = `HTTP ${r.status}`;
+
+          if (r.status === 429) {
+            const backoffTs = nowSec + RATE_LIMIT_BACKOFF;
+
+            try {
+              await pool.execute(
+                `INSERT INTO settings (setting_key, setting_value)
+                 VALUES (?, ?)
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                [cacheKeyTs, String(backoffTs)]
+              );
+            } catch (e) {}
+          }
+        }
+      } catch (e) {
+        errorMsg = e.name === 'AbortError' ? 'Timeout' : e.message;
+      }
+
+      const hasFallback = cachedBalance !== undefined;
+
+      if (fetchSuccess) {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: fetchedBalance,
+          total_deposit: fetchedDeposit,
+          online: true
+        });
+      } else if (hasFallback) {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: cachedBalance,
+          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+          online: true,
+          notice: errorMsg === 'HTTP 429'
+            ? 'Rate Limited (Using Cached Balance)'
+            : (errorMsg ? `Degraded (Cached: ${errorMsg})` : 'Degraded (Cached)'),
+          health: 'degraded'
+        });
+      } else if (errorMsg === 'HTTP 429') {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: 0,
+          total_deposit: 0,
+          online: false,
+          notice: 'Rate Limited (Backoff)',
+          health: 'degraded'
+        });
+      } else {
+        results.push({
+          id: reseller.id,
+          name: reseller.name,
+          reseller_balance: 0,
+          total_deposit: 0,
+          online: false,
+          error: errorMsg || 'Could not connect to panel'
+        });
+      }
     }
 
-    const payload = {
-        success: true,
-        resellers: results,
-        fetched_at: new Date().toISOString()
-    };
-
-    listBalancesCache = payload;
-    listBalancesCacheTime = Date.now();
-
-    return res.json(payload);
+    return res.json({
+      success: true,
+      resellers: results
+    });
 });
 
-// POST /reseller/update-balances — Update reseller balance & total deposit
 router.post('/reseller/update-balances', async (req, res) => {
     try {
-        const { reseller_id, reseller_balance, total_deposit } = req.body;
-        if (!reseller_id) {
-            return res.status(400).json({ error: 'reseller_id is required' });
-        }
+      const { reseller_id, reseller_balance, total_deposit } = req.body;
 
-        const balNum = parseFloat(reseller_balance) || 0;
-        const depNum = parseFloat(total_deposit) || 0;
-
-        // 1. Save local overrides in settings table
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [`reseller_balance_${reseller_id}`, balNum.toFixed(2), balNum.toFixed(2)]
-        );
-        await pool.execute(
-            'INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = ?',
-            [`reseller_total_deposit_${reseller_id}`, depNum.toFixed(2), depNum.toFixed(2)]
-        );
-
-        // 2. Also push update to remote reseller panel (e.g. Primora) if configured
-        const resellers = [
-            {
-                id: 'primore',
-                name: 'Primora Admin',
-                url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
-                apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || '1ab105b132d1426faf94ad6e4eb64e35'
-            }
-        ];
-        const target = resellers.find(r => r.id === reseller_id);
-        let remoteUpdated = false;
-        if (target) {
-            try {
-                const r = await fetch(`${target.url}/api/admin/reseller/deposit/update-status?key=${target.apiKey}`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-api-key': target.apiKey
-                    },
-                    body: JSON.stringify({ reseller_balance: balNum, total_deposit: depNum })
-                });
-                if (r.ok) remoteUpdated = true;
-            } catch (e) {
-                console.error('[reseller/update-balances] Remote push error:', e.message);
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: 'Reseller amounts updated successfully',
-            reseller_balance: balNum,
-            total_deposit: depNum,
-            remoteUpdated
+      if (!reseller_id) {
+        return res.status(400).json({
+          error: 'reseller_id is required'
         });
+      }
+
+      const parsedBalance = parseFloat(reseller_balance);
+      const parsedDeposit = parseFloat(total_deposit);
+
+      const balNum = Number.isFinite(parsedBalance) ? parsedBalance : 0;
+      const depNum = Number.isFinite(parsedDeposit) ? parsedDeposit : 0;
+
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      const balanceValue = balNum.toFixed(2);
+      const depositValue = depNum.toFixed(2);
+
+      await pool.execute(
+        `INSERT INTO settings (setting_key, setting_value)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        [`reseller_balance_${reseller_id}`, balanceValue]
+      );
+
+      await pool.execute(
+        `INSERT INTO settings (setting_key, setting_value)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        [`reseller_total_deposit_${reseller_id}`, depositValue]
+      );
+
+      await pool.execute(
+        `INSERT INTO settings (setting_key, setting_value)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        ['total_deposit', depositValue]
+      );
+
+      await pool.execute(
+        `INSERT INTO settings (setting_key, setting_value)
+         VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        [`reseller_cache_ts_${reseller_id}`, String(nowSec)]
+      );
+
+      return res.json({
+        success: true,
+        message: 'Reseller amounts updated successfully',
+        reseller_balance: balNum,
+        total_deposit: depNum
+      });
     } catch (err) {
-        console.error('[reseller/update-balances]', err);
-        return res.status(500).json({ error: 'Failed to update reseller balance: ' + err.message });
+      console.error('[reseller/update-balances]', err);
+
+      return res.status(500).json({
+        error: 'Failed to update reseller balance: ' + err.message
+      });
     }
 });
 
