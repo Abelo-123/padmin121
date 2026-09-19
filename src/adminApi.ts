@@ -160,6 +160,7 @@ export interface AdminOrder {
   target_link: string;
   quantity: number;
   provider_order_id: string;
+  api_order_id?: string | number;
   cost?: number;
   charge?: number;
   status: string;
@@ -212,7 +213,7 @@ export async function updateDepositStatus(
 export async function resolveDeposit(
   depositId: number,
   action: 'completed' | 'failed'
-): Promise<{ success: boolean; status?: string; new_balance?: number; message?: string }> {
+): Promise<{ success: boolean; status?: string; new_balance?: number | null; message?: string }> {
   const status = action === 'completed' ? 'completed' : 'failed';
   const updateBalance = action === 'completed';
   return updateDepositStatus(depositId, status, updateBalance);

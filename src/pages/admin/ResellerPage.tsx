@@ -118,6 +118,7 @@ function EditAmountsModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!reseller) return;
     setSaving(true);
     try {
       await onSave(reseller.id, parseFloat(balance) || 0, parseFloat(totalDeposit) || 0);
