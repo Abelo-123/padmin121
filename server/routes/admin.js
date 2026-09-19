@@ -1159,137 +1159,203 @@ async function fetchResellerStatus(reseller, localSettings) {
 }
 
 router.get('/reseller/list-balances', async (req, res) => {
-    const CACHE_TTL = parseInt(process.env.RESELLER_CACHE_TTL || '300', 10);
-    const RATE_LIMIT_BACKOFF = parseInt(process.env.RESELLER_RATE_LIMIT_BACKOFF || '300', 10);
+  const parsedCacheTtl = parseInt(process.env.RESELLER_CACHE_TTL || '0', 10);
+  const CACHE_TTL = Number.isFinite(parsedCacheTtl) ? parsedCacheTtl : 0;
 
-    const resellers = [
-      {
-        id: 'primore',
-        name: 'Primora Admin',
-        url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
-        apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || ''
-      }
-    ];
+  const parsedRateLimitBackoff = parseInt(process.env.RESELLER_RATE_LIMIT_BACKOFF || '300', 10);
+  const RATE_LIMIT_BACKOFF = Number.isFinite(parsedRateLimitBackoff) ? parsedRateLimitBackoff : 300;
 
-    let localSettings = {};
+  const PRIMARY_RESELLER_ID = String(process.env.RESELLER_ID || 'primore').trim().toLowerCase() || 'primore';
+  const PRIMORE_BEARER_TOKEN = process.env.PRIMORE_BEARER_TOKEN || 'primora2026';
+
+  const normalizeAmount = (value) => {
+    const parsed = parseFloat(value);
+    return Number.isFinite(parsed) ? Number(parsed.toFixed(2)) : 0;
+  };
+
+  const resellers = [
+    {
+      id: PRIMARY_RESELLER_ID,
+      name: 'Primora Admin',
+      url: process.env.PRIMORE_SERVER_URL || 'https://primore-admin-server.onrender.com',
+      statusUrl: process.env.PRIMORE_STATUS_URL || 'https://promre-back.onrender.com/api/admin/reseller/status',
+      apiKey: process.env.PRIMORE_API_KEY || process.env.GODOFPANEL_API_KEY || ''
+    }
+  ];
+
+  let localSettings = {};
+
+  try {
+    const [rows] = await pool.execute(
+      "SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE 'reseller_%' OR setting_key = 'total_deposit'"
+    );
+
+    rows.forEach((row) => {
+      localSettings[row.setting_key] = row.setting_value;
+    });
+  } catch (e) {}
+
+  const results = [];
+
+  for (const reseller of resellers) {
+    const cacheKeyBalance = `reseller_balance_${reseller.id}`;
+    const cacheKeyDeposit = `reseller_total_deposit_${reseller.id}`;
+    const cacheKeyTs = `reseller_cache_ts_${reseller.id}`;
+
+    let rawCachedBalance = localSettings[cacheKeyBalance];
+
+    if (
+      rawCachedBalance === undefined &&
+      reseller.id === PRIMARY_RESELLER_ID &&
+      localSettings['reseller_balance_primore'] !== undefined
+    ) {
+      rawCachedBalance = localSettings['reseller_balance_primore'];
+    }
+
+    if (rawCachedBalance === undefined && localSettings['reseller_balance'] !== undefined) {
+      rawCachedBalance = localSettings['reseller_balance'];
+    }
+
+    let rawCachedDeposit = localSettings[cacheKeyDeposit];
+
+    if (
+      rawCachedDeposit === undefined &&
+      reseller.id === PRIMARY_RESELLER_ID &&
+      localSettings['reseller_total_deposit_primore'] !== undefined
+    ) {
+      rawCachedDeposit = localSettings['reseller_total_deposit_primore'];
+    }
+
+    if (rawCachedDeposit === undefined && localSettings['total_deposit'] !== undefined) {
+      rawCachedDeposit = localSettings['total_deposit'];
+    }
+
+    if (rawCachedDeposit === undefined && localSettings['reseller_total_deposit'] !== undefined) {
+      rawCachedDeposit = localSettings['reseller_total_deposit'];
+    }
+
+    const rawCachedTs = localSettings[cacheKeyTs];
+
+    const parsedCachedBalance = rawCachedBalance !== undefined ? parseFloat(rawCachedBalance) : NaN;
+    const parsedCachedDeposit = rawCachedDeposit !== undefined ? parseFloat(rawCachedDeposit) : NaN;
+    const parsedCachedTs = rawCachedTs !== undefined ? parseInt(rawCachedTs, 10) : 0;
+
+    const cachedBalance = Number.isFinite(parsedCachedBalance) ? parsedCachedBalance : undefined;
+    const cachedDeposit = Number.isFinite(parsedCachedDeposit) ? parsedCachedDeposit : undefined;
+    const cachedTs = Number.isFinite(parsedCachedTs) ? parsedCachedTs : 0;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const backoffActive = cachedTs > nowSec;
+    const cacheValid =
+      CACHE_TTL > 0 &&
+      !backoffActive &&
+      cachedBalance !== undefined &&
+      (nowSec - cachedTs) < CACHE_TTL;
+
+    if (backoffActive) {
+      const balanceValue = normalizeAmount(cachedBalance);
+      const depositValue = normalizeAmount(cachedDeposit);
+
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: balanceValue,
+        total_deposit: depositValue,
+        reseller_balance_primore: balanceValue,
+        reseller_total_deposit_primore: depositValue,
+        online: cachedBalance !== undefined,
+        notice: cachedBalance !== undefined
+          ? 'Rate Limited (Using Cached Balance)'
+          : 'Rate Limited (Backoff)',
+        health: 'degraded'
+      });
+
+      continue;
+    }
+
+    if (cacheValid) {
+      const balanceValue = normalizeAmount(cachedBalance);
+      const depositValue = normalizeAmount(cachedDeposit);
+
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: balanceValue,
+        total_deposit: depositValue,
+        reseller_balance_primore: balanceValue,
+        reseller_total_deposit_primore: depositValue,
+        online: true,
+        notice: 'Cached'
+      });
+
+      continue;
+    }
+
+    let fetchSuccess = false;
+    let fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
+    let fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
+    let errorMsg = '';
 
     try {
-      const [rows] = await pool.execute(
-        "SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE 'reseller_%' OR setting_key = 'total_deposit'"
-      );
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-      rows.forEach((r) => {
-        localSettings[r.setting_key] = r.setting_value;
+      const liveUrl = reseller.statusUrl || `${reseller.url}/api/admin/reseller/status`;
+      const requestUrl = new URL(liveUrl);
+
+      const headers = {
+        'Authorization': `Bearer ${PRIMORE_BEARER_TOKEN}`
+      };
+
+      if (reseller.apiKey) {
+        headers['x-api-key'] = reseller.apiKey;
+      }
+
+      const r = await fetch(requestUrl.toString(), {
+        headers,
+        signal: controller.signal
       });
-    } catch (e) {}
 
-    const results = [];
+      clearTimeout(timeoutId);
 
-    for (const reseller of resellers) {
-      const cacheKeyBalance = `reseller_balance_${reseller.id}`;
-      const cacheKeyDeposit = `reseller_total_deposit_${reseller.id}`;
-      const cacheKeyTs = `reseller_cache_ts_${reseller.id}`;
+      if (r.ok) {
+        const data = await r.json();
 
-      const rawCachedBalance = localSettings[cacheKeyBalance] !== undefined
-        ? localSettings[cacheKeyBalance]
-        : localSettings['reseller_balance'];
+        if (!data || data.success === false) {
+          errorMsg = data && data.error ? String(data.error) : 'Remote reseller status failed';
+        } else {
+          const remoteBalance = data.reseller_balance_primore !== undefined
+            ? data.reseller_balance_primore
+            : (data.reseller_balance !== undefined
+              ? data.reseller_balance
+              : data.balance);
 
-      const rawCachedDeposit = localSettings[cacheKeyDeposit] !== undefined
-        ? localSettings[cacheKeyDeposit]
-        : (localSettings['total_deposit'] !== undefined
-          ? localSettings['total_deposit']
-          : localSettings['reseller_total_deposit']);
+          const remoteDeposit = data.total_deposit !== undefined
+            ? data.total_deposit
+            : (data.reseller_total_deposit_primore !== undefined
+              ? data.reseller_total_deposit_primore
+              : data.deposit);
 
-      const rawCachedTs = localSettings[cacheKeyTs];
+          let remoteBalanceFound = false;
+          let remoteDepositFound = false;
 
-      const parsedCachedBalance = rawCachedBalance !== undefined
-        ? parseFloat(rawCachedBalance)
-        : NaN;
+          if (remoteBalance !== undefined && remoteBalance !== null) {
+            const parsedRemoteBalance = parseFloat(remoteBalance);
 
-      const parsedCachedDeposit = rawCachedDeposit !== undefined
-        ? parseFloat(rawCachedDeposit)
-        : NaN;
-
-      const parsedCachedTs = rawCachedTs !== undefined
-        ? parseInt(rawCachedTs, 10)
-        : 0;
-
-      const cachedBalance = Number.isFinite(parsedCachedBalance)
-        ? parsedCachedBalance
-        : undefined;
-
-      const cachedDeposit = Number.isFinite(parsedCachedDeposit)
-        ? parsedCachedDeposit
-        : undefined;
-
-      const cachedTs = Number.isFinite(parsedCachedTs)
-        ? parsedCachedTs
-        : 0;
-
-      const nowSec = Math.floor(Date.now() / 1000);
-      const backoffActive = cachedTs > nowSec;
-      const cacheValid = !backoffActive
-        && cachedBalance !== undefined
-        && (nowSec - cachedTs) < CACHE_TTL;
-
-      if (backoffActive) {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: cachedBalance !== undefined ? cachedBalance : 0,
-          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
-          online: cachedBalance !== undefined,
-          notice: cachedBalance !== undefined
-            ? 'Rate Limited (Using Cached Balance)'
-            : 'Rate Limited (Backoff)',
-          health: 'degraded'
-        });
-        continue;
-      }
-
-      if (cacheValid) {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: cachedBalance,
-          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
-          online: true,
-          notice: 'Cached'
-        });
-        continue;
-      }
-
-      let fetchSuccess = false;
-      let fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
-      let fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
-      let errorMsg = '';
-
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-        const r = await fetch(
-          `${reseller.url}/api/admin/reseller/deposit/public-status?key=${encodeURIComponent(reseller.apiKey)}`,
-          {
-            headers: {
-              'x-api-key': reseller.apiKey
-            },
-            signal: controller.signal
+            if (Number.isFinite(parsedRemoteBalance)) {
+              fetchedBalance = parsedRemoteBalance;
+              remoteBalanceFound = true;
+            }
           }
-        );
 
-        clearTimeout(timeoutId);
+          if (remoteDeposit !== undefined && remoteDeposit !== null) {
+            const parsedRemoteDeposit = parseFloat(remoteDeposit);
 
-        if (r.ok) {
-          const data = await r.json();
-
-          fetchedBalance = data.reseller_balance !== undefined
-            ? parseFloat(data.reseller_balance)
-            : (cachedBalance !== undefined ? cachedBalance : 0);
-
-          fetchedDeposit = data.total_deposit !== undefined
-            ? parseFloat(data.total_deposit)
-            : (cachedDeposit !== undefined ? cachedDeposit : 0);
+            if (Number.isFinite(parsedRemoteDeposit)) {
+              fetchedDeposit = parsedRemoteDeposit;
+              remoteDepositFound = true;
+            }
+          }
 
           if (!Number.isFinite(fetchedBalance)) {
             fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
@@ -1299,89 +1365,189 @@ router.get('/reseller/list-balances', async (req, res) => {
             fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
           }
 
-          fetchSuccess = true;
+          if (!remoteBalanceFound && !remoteDepositFound) {
+            errorMsg = 'Remote reseller status returned no valid amounts';
+          } else {
+            fetchSuccess = true;
+
+            try {
+              const balanceToStore = Number.isFinite(fetchedBalance)
+                ? fetchedBalance.toFixed(2)
+                : '0.00';
+
+              const depositToStore = Number.isFinite(fetchedDeposit)
+                ? fetchedDeposit.toFixed(2)
+                : '0.00';
+
+              const rowsToSave = [];
+
+              if (remoteBalanceFound || cachedBalance !== undefined) {
+                rowsToSave.push([cacheKeyBalance, balanceToStore]);
+              }
+
+              if (remoteDepositFound || cachedDeposit !== undefined) {
+                rowsToSave.push([cacheKeyDeposit, depositToStore]);
+              }
+
+              if (reseller.id === PRIMARY_RESELLER_ID && (remoteDepositFound || cachedDeposit !== undefined)) {
+                rowsToSave.push(['total_deposit', depositToStore]);
+              }
+
+              if (rowsToSave.length > 0) {
+                rowsToSave.push([cacheKeyTs, String(nowSec)]);
+
+                const placeholders = rowsToSave.map(() => '(?, ?)').join(', ');
+                const params = rowsToSave.flat();
+
+                await pool.execute(
+                  `INSERT INTO settings (setting_key, setting_value)
+                   VALUES ${placeholders}
+                   ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                  params
+                );
+              }
+            } catch (e) {}
+          }
+        }
+      } else {
+        errorMsg = `HTTP ${r.status}`;
+
+        if (r.status === 429) {
+          const backoffTs = nowSec + RATE_LIMIT_BACKOFF;
 
           try {
             await pool.execute(
               `INSERT INTO settings (setting_key, setting_value)
-               VALUES (?, ?), (?, ?), (?, ?), (?, ?)
+               VALUES (?, ?)
                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-              [
-                cacheKeyBalance, String(fetchedBalance),
-                cacheKeyDeposit, String(fetchedDeposit),
-                'total_deposit', String(fetchedDeposit),
-                cacheKeyTs, String(nowSec)
-              ]
+              [cacheKeyTs, String(backoffTs)]
             );
           } catch (e) {}
-        } else {
-          errorMsg = `HTTP ${r.status}`;
-
-          if (r.status === 429) {
-            const backoffTs = nowSec + RATE_LIMIT_BACKOFF;
-
-            try {
-              await pool.execute(
-                `INSERT INTO settings (setting_key, setting_value)
-                 VALUES (?, ?)
-                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-                [cacheKeyTs, String(backoffTs)]
-              );
-            } catch (e) {}
-          }
         }
-      } catch (e) {
-        errorMsg = e.name === 'AbortError' ? 'Timeout' : e.message;
       }
-
-      const hasFallback = cachedBalance !== undefined;
-
-      if (fetchSuccess) {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: fetchedBalance,
-          total_deposit: fetchedDeposit,
-          online: true
-        });
-      } else if (hasFallback) {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: cachedBalance,
-          total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
-          online: true,
-          notice: errorMsg === 'HTTP 429'
-            ? 'Rate Limited (Using Cached Balance)'
-            : (errorMsg ? `Degraded (Cached: ${errorMsg})` : 'Degraded (Cached)'),
-          health: 'degraded'
-        });
-      } else if (errorMsg === 'HTTP 429') {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: 0,
-          total_deposit: 0,
-          online: false,
-          notice: 'Rate Limited (Backoff)',
-          health: 'degraded'
-        });
-      } else {
-        results.push({
-          id: reseller.id,
-          name: reseller.name,
-          reseller_balance: 0,
-          total_deposit: 0,
-          online: false,
-          error: errorMsg || 'Could not connect to panel'
-        });
-      }
+    } catch (e) {
+      errorMsg = e.name === 'AbortError' ? 'Timeout' : e.message;
     }
 
-    return res.json({
-      success: true,
-      resellers: results
-    });
+    const hasFallback = cachedBalance !== undefined || cachedDeposit !== undefined;
+
+    if (fetchSuccess) {
+      const balanceValue = normalizeAmount(fetchedBalance);
+      const depositValue = normalizeAmount(fetchedDeposit);
+
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: balanceValue,
+        total_deposit: depositValue,
+        reseller_balance_primore: balanceValue,
+        reseller_total_deposit_primore: depositValue,
+        online: true,
+        notice: 'Live'
+      });
+    } else if (hasFallback) {
+      const balanceValue = normalizeAmount(cachedBalance);
+      const depositValue = normalizeAmount(cachedDeposit);
+
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: balanceValue,
+        total_deposit: depositValue,
+        reseller_balance_primore: balanceValue,
+        reseller_total_deposit_primore: depositValue,
+        online: cachedBalance !== undefined,
+        notice: errorMsg === 'HTTP 429'
+          ? 'Rate Limited (Using Cached Balance)'
+          : (errorMsg ? `Degraded (Cached: ${errorMsg})` : 'Degraded (Cached)'),
+        health: 'degraded'
+      });
+    } else if (errorMsg === 'HTTP 429') {
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: 0,
+        total_deposit: 0,
+        reseller_balance_primore: 0,
+        reseller_total_deposit_primore: 0,
+        online: false,
+        notice: 'Rate Limited (Backoff)',
+        health: 'degraded'
+      });
+    } else {
+      results.push({
+        id: reseller.id,
+        name: reseller.name,
+        reseller_balance: 0,
+        total_deposit: 0,
+        reseller_balance_primore: 0,
+        reseller_total_deposit_primore: 0,
+        online: false,
+        error: errorMsg || 'Could not connect to panel'
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    resellers: results
+  });
+});
+
+
+
+router.post('/reseller/sync-balances', async (req, res) => {
+  try {
+    const authHeader = String(req.headers['authorization'] || '');
+    const expectedHeader = `Bearer ${process.env.ADMIN_PASSWORD || 'paxyo2026'}`;
+
+    if (authHeader !== expectedHeader) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const body = req.body || {};
+    const resellerId = String(process.env.RESELLER_ID || 'primore').trim().toLowerCase() || 'primore';
+
+    const parsedBalance = parseFloat(body.reseller_balance);
+    const parsedDeposit = parseFloat(body.total_deposit);
+
+    if (!Number.isFinite(parsedBalance) && !Number.isFinite(parsedDeposit)) {
+      return res.status(400).json({ error: 'No valid amounts provided' });
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rowsToSave = [];
+
+    if (Number.isFinite(parsedBalance)) {
+      const balanceValue = parsedBalance.toFixed(2);
+      rowsToSave.push([`reseller_balance_${resellerId}`, balanceValue]);
+      rowsToSave.push(['reseller_balance_primore', balanceValue]);
+    }
+
+    if (Number.isFinite(parsedDeposit)) {
+      const depositValue = parsedDeposit.toFixed(2);
+      rowsToSave.push([`reseller_total_deposit_${resellerId}`, depositValue]);
+      rowsToSave.push(['reseller_total_deposit_primore', depositValue]);
+      rowsToSave.push(['total_deposit', depositValue]);
+    }
+
+    rowsToSave.push([`reseller_cache_ts_${resellerId}`, String(nowSec)]);
+
+    const placeholders = rowsToSave.map(() => '(?, ?)').join(', ');
+    const params = rowsToSave.flat();
+
+    await pool.execute(
+      `INSERT INTO settings (setting_key, setting_value)
+       VALUES ${placeholders}
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      params
+    );
+
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('[reseller/sync-balances]', err);
+    return res.status(500).json({ error: 'Failed to sync reseller balances: ' + err.message });
+  }
 });
 
 router.post('/reseller/update-balances', async (req, res) => {
@@ -1389,62 +1555,86 @@ router.post('/reseller/update-balances', async (req, res) => {
       const { reseller_id, reseller_balance, total_deposit } = req.body;
 
       if (!reseller_id) {
-        return res.status(400).json({
-          error: 'reseller_id is required'
-        });
+        return res.status(400).json({ error: 'reseller_id is required' });
       }
 
       const parsedBalance = parseFloat(reseller_balance);
       const parsedDeposit = parseFloat(total_deposit);
-
       const balNum = Number.isFinite(parsedBalance) ? parsedBalance : 0;
       const depNum = Number.isFinite(parsedDeposit) ? parsedDeposit : 0;
-
       const nowSec = Math.floor(Date.now() / 1000);
-
       const balanceValue = balNum.toFixed(2);
       const depositValue = depNum.toFixed(2);
 
-      await pool.execute(
-        `INSERT INTO settings (setting_key, setting_value)
-         VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-        [`reseller_balance_${reseller_id}`, balanceValue]
-      );
-
-      await pool.execute(
-        `INSERT INTO settings (setting_key, setting_value)
-         VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-        [`reseller_total_deposit_${reseller_id}`, depositValue]
-      );
-
-      await pool.execute(
-        `INSERT INTO settings (setting_key, setting_value)
-         VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
-        ['total_deposit', depositValue]
-      );
-
-      await pool.execute(
-        `INSERT INTO settings (setting_key, setting_value)
-         VALUES (?, ?)
-         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      const rowsToSave = [
+        [`reseller_balance_${reseller_id}`, balanceValue],
+        [`reseller_total_deposit_${reseller_id}`, depositValue],
+        ['total_deposit', depositValue],
         [`reseller_cache_ts_${reseller_id}`, String(nowSec)]
+      ];
+
+      const placeholders = rowsToSave.map(() => '(?, ?)').join(', ');
+      const params = rowsToSave.flat();
+
+      await pool.execute(
+        `INSERT INTO settings (setting_key, setting_value)
+         VALUES ${placeholders}
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+        params
       );
+
+      const primoraSync = { success: false, error: '' };
+
+      try {
+        const settingsUrl = process.env.PRIMORE_SETTINGS_URL || 'https://promre-back.onrender.com/api/admin/settings';
+        const bearerToken = process.env.PRIMORE_BEARER_TOKEN || 'primora2026';
+
+        const pushSetting = async (key, value) => {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+          const r = await fetch(settingsUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${bearerToken}`
+            },
+            body: JSON.stringify({ key, value }),
+            signal: controller.signal
+          });
+
+          clearTimeout(timeoutId);
+
+          if (!r.ok) {
+            throw new Error(`HTTP ${r.status}`);
+          }
+
+          const data = await r.json().catch(() => ({}));
+
+          if (data && data.success === false) {
+            throw new Error(data.error || 'Primora settings update failed');
+          }
+        };
+
+        await pushSetting('reseller_balance_primore', balanceValue);
+        await pushSetting('total_deposit', depositValue);
+
+        primoraSync.success = true;
+      } catch (syncErr) {
+        primoraSync.error = syncErr.message;
+        console.error('[reseller/update-balances] Primora sync failed:', syncErr.message);
+      }
 
       return res.json({
         success: true,
         message: 'Reseller amounts updated successfully',
         reseller_balance: balNum,
-        total_deposit: depNum
+        total_deposit: depNum,
+        primora_sync: primoraSync
       });
     } catch (err) {
       console.error('[reseller/update-balances]', err);
-
-      return res.status(500).json({
-        error: 'Failed to update reseller balance: ' + err.message
-      });
+      return res.status(500).json({ error: 'Failed to update reseller balance: ' + err.message });
     }
 });
 
