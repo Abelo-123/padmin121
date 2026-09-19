@@ -909,7 +909,9 @@ router.post('/reseller/withdrawal/confirm', async (req, res) => {
 
 // GET /reseller/list-balances — Query each reseller's public-status
 router.get('/reseller/list-balances', async (req, res) => {
-    const CACHE_TTL = parseInt(process.env.RESELLER_CACHE_TTL || '60', 10); // seconds
+    const CACHE_TTL = parseInt(process.env.RESELLER_CACHE_TTL || '300', 10); // seconds
+    const RATE_LIMIT_BACKOFF = parseInt(process.env.RESELLER_RATE_LIMIT_BACKOFF || '300', 10); // seconds
+
     const resellers = [
         {
             id: 'primore',
@@ -919,12 +921,15 @@ router.get('/reseller/list-balances', async (req, res) => {
         }
     ];
 
-    // Load all local settings for cache + fallback
     let localSettings = {};
     try {
         const [rows] = await pool.execute('SELECT setting_key, setting_value FROM settings WHERE setting_key LIKE "reseller_%"');
-        rows.forEach(r => { localSettings[r.setting_key] = r.setting_value; });
-    } catch (e) { /* ignore */ }
+        rows.forEach(r => {
+            localSettings[r.setting_key] = r.setting_value;
+        });
+    } catch (e) {
+        // Ignore settings read failure; live fetch will still be attempted.
+    }
 
     const results = [];
 
@@ -933,48 +938,85 @@ router.get('/reseller/list-balances', async (req, res) => {
         const cacheKeyDeposit = `reseller_total_deposit_${reseller.id}`;
         const cacheKeyTs = `reseller_cache_ts_${reseller.id}`;
 
-        const cachedBalance = localSettings[cacheKeyBalance] !== undefined ? parseFloat(localSettings[cacheKeyBalance]) : undefined;
-        const cachedDeposit = localSettings[cacheKeyDeposit] !== undefined ? parseFloat(localSettings[cacheKeyDeposit]) : undefined;
-        const cachedTs = localSettings[cacheKeyTs] !== undefined ? parseInt(localSettings[cacheKeyTs], 10) : 0;
-        const nowSec = Math.floor(Date.now() / 1000);
-        const cacheValid = (nowSec - cachedTs) < CACHE_TTL && cachedBalance !== undefined;
+        const rawCachedBalance = localSettings[cacheKeyBalance];
+        const rawCachedDeposit = localSettings[cacheKeyDeposit];
+        const rawCachedTs = localSettings[cacheKeyTs];
 
-        // If cache is fresh, skip external call entirely
-        if (cacheValid) {
+        const parsedCachedBalance = rawCachedBalance !== undefined ? parseFloat(rawCachedBalance) : NaN;
+        const parsedCachedDeposit = rawCachedDeposit !== undefined ? parseFloat(rawCachedDeposit) : NaN;
+        const parsedCachedTs = rawCachedTs !== undefined ? parseInt(rawCachedTs, 10) : 0;
+
+        const cachedBalance = Number.isFinite(parsedCachedBalance) ? parsedCachedBalance : undefined;
+        const cachedDeposit = Number.isFinite(parsedCachedDeposit) ? parsedCachedDeposit : undefined;
+        const cachedTs = Number.isFinite(parsedCachedTs) ? parsedCachedTs : 0;
+
+        const nowSec = Math.floor(Date.now() / 1000);
+
+        const backoffActive = cachedTs > nowSec;
+        const cacheValid = !backoffActive && cachedBalance !== undefined && (nowSec - cachedTs) < CACHE_TTL;
+
+        if (backoffActive) {
             results.push({
                 id: reseller.id,
                 name: reseller.name,
-                reseller_balance: cachedBalance,
-                total_deposit: cachedDeposit || 0,
-                online: true,
-                notice: 'Cached',
+                reseller_balance: cachedBalance !== undefined ? cachedBalance : 0,
+                total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+                online: cachedBalance !== undefined,
+                notice: cachedBalance !== undefined ? 'Rate Limited (Using Cached Balance)' : 'Rate Limited (Backoff)',
                 health: 'degraded'
             });
             continue;
         }
 
-        // Cache miss/expired → attempt external fetch
+        if (cacheValid) {
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: cachedBalance,
+                total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+                online: true,
+                notice: 'Cached'
+            });
+            continue;
+        }
+
         let fetchSuccess = false;
-        let fetchedBalance = cachedBalance || 0;
-        let fetchedDeposit = cachedDeposit || 0;
+        let fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
+        let fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
         let errorMsg = '';
 
         try {
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 15000);
+
             const r = await fetch(`${reseller.url}/api/admin/reseller/deposit/public-status?key=${reseller.apiKey}`, {
                 headers: { 'x-api-key': reseller.apiKey },
                 signal: controller.signal
             });
+
             clearTimeout(timeoutId);
 
             if (r.ok) {
                 const data = await r.json();
-                fetchedBalance = data.reseller_balance !== undefined ? parseFloat(data.reseller_balance) : (cachedBalance || 0);
-                fetchedDeposit = data.total_deposit !== undefined ? parseFloat(data.total_deposit) : (cachedDeposit || 0);
+
+                fetchedBalance = data.reseller_balance !== undefined
+                    ? parseFloat(data.reseller_balance)
+                    : (cachedBalance !== undefined ? cachedBalance : 0);
+
+                fetchedDeposit = data.total_deposit !== undefined
+                    ? parseFloat(data.total_deposit)
+                    : (cachedDeposit !== undefined ? cachedDeposit : 0);
+
+                if (!Number.isFinite(fetchedBalance)) {
+                    fetchedBalance = cachedBalance !== undefined ? cachedBalance : 0;
+                }
+
+                if (!Number.isFinite(fetchedDeposit)) {
+                    fetchedDeposit = cachedDeposit !== undefined ? cachedDeposit : 0;
+                }
+
                 fetchSuccess = true;
 
-                // Update cache in DB
                 try {
                     await pool.execute(
                         `INSERT INTO settings (setting_key, setting_value) VALUES (?, ?), (?, ?), (?, ?)
@@ -985,16 +1027,32 @@ router.get('/reseller/list-balances', async (req, res) => {
                             cacheKeyTs, String(nowSec)
                         ]
                     );
-                } catch (e) { /* cache write failure non-fatal */ }
+                } catch (e) {
+                    // Cache persistence failure should not invalidate the live successful response.
+                }
             } else {
                 errorMsg = `HTTP ${r.status}`;
+
+                if (r.status === 429) {
+                    const backoffTs = nowSec + RATE_LIMIT_BACKOFF;
+
+                    try {
+                        await pool.execute(
+                            `INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)
+                             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                            [cacheKeyTs, String(backoffTs)]
+                        );
+                    } catch (e) {
+                        // If backoff persistence fails, still return degraded status for this request.
+                    }
+                }
             }
         } catch (e) {
             errorMsg = e.name === 'AbortError' ? 'Timeout' : e.message;
         }
 
-        // Determine final state with graceful degradation
         const hasFallback = cachedBalance !== undefined;
+
         if (fetchSuccess) {
             results.push({
                 id: reseller.id,
@@ -1004,18 +1062,28 @@ router.get('/reseller/list-balances', async (req, res) => {
                 online: true
             });
         } else if (hasFallback) {
-            // External failed but we have stale cache → show degraded
             results.push({
                 id: reseller.id,
                 name: reseller.name,
                 reseller_balance: cachedBalance,
-                total_deposit: cachedDeposit || 0,
+                total_deposit: cachedDeposit !== undefined ? cachedDeposit : 0,
+                online: true,
+                notice: errorMsg === 'HTTP 429'
+                    ? 'Rate Limited (Using Cached Balance)'
+                    : (errorMsg ? `Degraded (Cached: ${errorMsg})` : 'Degraded (Cached)'),
+                health: 'degraded'
+            });
+        } else if (errorMsg === 'HTTP 429') {
+            results.push({
+                id: reseller.id,
+                name: reseller.name,
+                reseller_balance: 0,
+                total_deposit: 0,
                 online: false,
-                notice: errorMsg || 'Offline (Cached)',
+                notice: 'Rate Limited (Backoff)',
                 health: 'degraded'
             });
         } else {
-            // No cache, no fetch → truly offline
             results.push({
                 id: reseller.id,
                 name: reseller.name,
