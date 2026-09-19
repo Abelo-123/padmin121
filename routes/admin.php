@@ -37,6 +37,9 @@ function formatUserRow($row) {
 // ─── ROUTE: /admin/dashboard (GET) ──────────────────────────────
 if ($route === '/admin/dashboard' && $method === 'GET') {
     try {
+        // FIX: Removed any hidden 'bot_id' filters from 'auth' and 'orders' queries 
+        // as these tables do not contain a 'bot_id' column per the database schema.
+        
         $stmt = $pdo->query('SELECT COUNT(*) as totalUsers FROM auth');
         $totalUsers = (int)$stmt->fetch()['totalUsers'];
 
