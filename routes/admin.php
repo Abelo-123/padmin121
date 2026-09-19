@@ -679,3 +679,181 @@ if ($route === '/admin/withdrawals/approve' && $method === 'POST') {
     }
     exit;
 }
+
+// ─── ROUTE: /admin/reseller/list-balances (GET) ───────────────────
+if (($route === '/admin/reseller/list-balances' || $route === '/reseller/list-balances') && $method === 'GET') {
+    $resellerBalance = 0.0;
+    $totalDeposit = 0.0;
+    $online = false;
+    $notice = null;
+    $error = null;
+
+    try {
+        $pHost = getenv('PRIMORA_DB_HOST') ?: 'mysql-26a3dade-abeloabate01-075b.i.aivencloud.com';
+        $pPort = getenv('PRIMORA_DB_PORT') ?: 19851;
+        $pUser = getenv('PRIMORA_DB_USER') ?: 'avnadmin';
+        $pPass = getenv('PRIMORA_DB_PASS') ?: 'AVNS_ZsIeB4NQCQmJwVh7c2Q';
+        $pDb   = getenv('PRIMORA_DB_NAME') ?: 'defaultdb';
+
+        $primoraPdo = new PDO(
+            "mysql:host={$pHost};port={$pPort};dbname={$pDb};charset=utf8mb4",
+            $pUser,
+            $pPass,
+            [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT => 5
+            ]
+        );
+
+        $stmt = $primoraPdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('reseller_balance_primore', 'total_deposit')");
+        $rows = $stmt->fetchAll();
+
+        foreach ($rows as $r) {
+            if ($r['setting_key'] === 'reseller_balance_primore') {
+                $resellerBalance = (float)$r['setting_value'];
+            }
+            if ($r['setting_key'] === 'total_deposit') {
+                $totalDeposit = (float)$r['setting_value'];
+            }
+        }
+
+        $online = true;
+
+        // Backup sync to local settings
+        try {
+            $syncStmt = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('reseller_balance_primore', :b), ('total_deposit', :d) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            $syncStmt->execute(['b' => (string)$resellerBalance, 'd' => (string)$totalDeposit]);
+        } catch (Exception $e) {}
+    } catch (Exception $e) {
+        // Fallback to local settings table
+        try {
+            $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('reseller_balance_primore', 'total_deposit')");
+            $rows = $stmt->fetchAll();
+            foreach ($rows as $r) {
+                if ($r['setting_key'] === 'reseller_balance_primore') {
+                    $resellerBalance = (float)$r['setting_value'];
+                }
+                if ($r['setting_key'] === 'total_deposit') {
+                    $totalDeposit = (float)$r['setting_value'];
+                }
+            }
+            $online = true;
+            $notice = 'Cached / DB Fallback';
+        } catch (Exception $localErr) {
+            $online = false;
+            $error = $e->getMessage();
+        }
+    }
+
+    echo json_encode([
+        'success' => true,
+        'resellers' => [
+            [
+                'id'               => 'primore',
+                'name'             => 'Primora Admin',
+                'reseller_balance' => $resellerBalance,
+                'total_deposit'    => $totalDeposit,
+                'online'           => $online,
+                'notice'           => $notice,
+                'error'            => $error
+            ]
+        ]
+    ]);
+    exit;
+}
+
+// ─── ROUTE: /admin/reseller/update-balances (POST) ────────────────
+if (($route === '/admin/reseller/update-balances' || $route === '/reseller/update-balances') && $method === 'POST') {
+    try {
+        $resellerId = isset($requestData['reseller_id']) ? $requestData['reseller_id'] : 'primore';
+        $resellerBalance = isset($requestData['reseller_balance']) ? (float)$requestData['reseller_balance'] : 0.0;
+        $totalDeposit = isset($requestData['total_deposit']) ? (float)$requestData['total_deposit'] : 0.0;
+
+        $balStr = number_format($resellerBalance, 2, '.', '');
+        $depStr = number_format($totalDeposit, 2, '.', '');
+
+        $primoraUpdated = false;
+
+        try {
+            $pHost = getenv('PRIMORA_DB_HOST') ?: 'mysql-26a3dade-abeloabate01-075b.i.aivencloud.com';
+            $pPort = getenv('PRIMORA_DB_PORT') ?: 19851;
+            $pUser = getenv('PRIMORA_DB_USER') ?: 'avnadmin';
+            $pPass = getenv('PRIMORA_DB_PASS') ?: 'AVNS_ZsIeB4NQCQmJwVh7c2Q';
+            $pDb   = getenv('PRIMORA_DB_NAME') ?: 'defaultdb';
+
+            $primoraPdo = new PDO(
+                "mysql:host={$pHost};port={$pPort};dbname={$pDb};charset=utf8mb4",
+                $pUser,
+                $pPass,
+                [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_TIMEOUT => 5
+                ]
+            );
+
+            $stmt = $primoraPdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('reseller_balance_primore', :b), ('total_deposit', :d) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            $stmt->execute(['b' => $balStr, 'd' => $depStr]);
+            $primoraUpdated = true;
+        } catch (Exception $pErr) {
+            error_log('[reseller/update-balances PHP] Primora DB error: ' . $pErr->getMessage());
+        }
+
+        // Also update local settings
+        try {
+            $stmt = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES ('reseller_balance_primore', :b), ('total_deposit', :d) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            $stmt->execute(['b' => $balStr, 'd' => $depStr]);
+        } catch (Exception $lErr) {}
+
+        echo json_encode([
+            'success' => true,
+            'message' => $primoraUpdated ? 'Reseller amounts updated in Primora DB successfully' : 'Reseller amounts updated in local cache',
+            'reseller_balance' => $resellerBalance,
+            'total_deposit'    => $totalDeposit
+        ]);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to update reseller balance: ' . $e->getMessage()]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/reseller/withdrawal-requests (GET) ────────────
+if (($route === '/admin/reseller/withdrawal-requests' || $route === '/reseller/withdrawal-requests') && $method === 'GET') {
+    try {
+        $stmt = $pdo->query("SELECT * FROM reseller_withdrawal_requests ORDER BY created_at DESC");
+        $rows = $stmt->fetchAll();
+        foreach ($rows as &$r) {
+            $r['id'] = (int)$r['id'];
+            $r['amount'] = (float)$r['amount'];
+            if (isset($r['local_id']) && $r['local_id'] !== null) $r['local_id'] = (int)$r['local_id'];
+        }
+        echo json_encode(['success' => true, 'requests' => $rows]);
+    } catch (Exception $e) {
+        echo json_encode(['success' => true, 'requests' => []]);
+    }
+    exit;
+}
+
+// ─── ROUTE: /admin/reseller/withdrawal-request/mark-sent (POST) ─
+if (($route === '/admin/reseller/withdrawal-request/mark-sent' || $route === '/reseller/withdrawal-request/mark-sent') && $method === 'POST') {
+    try {
+        $id = isset($requestData['id']) ? (int)$requestData['id'] : null;
+        if (empty($id)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'id is required']);
+            exit;
+        }
+
+        $stmt = $pdo->prepare("UPDATE reseller_withdrawal_requests SET status = 'sent', sent_at = NOW() WHERE id = :id");
+        $stmt->execute(['id' => $id]);
+
+        echo json_encode(['success' => true, 'message' => 'Marked as sent']);
+    } catch (Exception $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Failed to mark as sent: ' . $e->getMessage()]);
+    }
+    exit;
+}
+
