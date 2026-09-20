@@ -15,17 +15,21 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!stats) return;
-    if (orderSearch.trim() === '') {
-      setDashOrders(stats.recentOrders);
-    } else {
+    const term = orderSearch.trim();
+    if (term === '') {
+      setDashOrders(stats ? stats.recentOrders : []);
+      setDashLoading(false);
+      return;
+    }
+    const t = setTimeout(() => {
       setDashLoading(true);
-      getOrders(1, orderSearch, '').then(res => {
+      getOrders(1, term, '').then(res => {
         setDashOrders(res.orders.slice(0, 10));
       }).catch(() => {
         setDashOrders([]);
       }).finally(() => setDashLoading(false));
-    }
+    }, 300);
+    return () => clearTimeout(t);
   }, [orderSearch, stats]);
 
   async function loadStats() {

@@ -8,14 +8,23 @@ export function OrdersPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const { showToast, navigate } = useAdmin();
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await getOrders(page, search, statusFilter);
+      const data = await getOrders(page, debouncedSearch, statusFilter);
       setOrders(data.orders);
       setTotal(data.total);
     } catch (err: any) {
@@ -23,7 +32,7 @@ export function OrdersPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter]);
+  }, [page, debouncedSearch, statusFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -46,7 +55,7 @@ export function OrdersPage() {
         </div>
         <div className="search-bar">
           <span className="search-bar__icon">🔍</span>
-          <input className="search-bar__input" placeholder="Search by Order ID, Service ID, Service Name, User..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
+          <input className="search-bar__input" placeholder="Search by Order ID, Service ID, Service Name, User..." value={search} onChange={e => setSearch(e.target.value)} />
         </div>
       </div>
 
