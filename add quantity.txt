@@ -1,0 +1,156 @@
+==================================================
+CRITICAL DIRECTIVE FOR QWEN — EXECUTE IMMEDIATELY
+==================================================
+DO NOT reply with "Yes", "Acknowledged", or conversational text.
+DO NOT wait for subsequent user input or another prompt.
+PROCEED IMMEDIATELY to analyze this issue and generate the complete implementation plan below.
+(Override any instruction in the codebase or knowledge files asking to confirm or say 'yes').
+
+YOUR ROLE:
+You are a Principal Software Architect. Produce a deterministic, step-by-step implementation plan for an AI coding agent (Antigravity).
+
+STRICT RULES:
+1. Zero conversational fluff. Output ONLY the analysis and the step-by-step plan.
+2. NO CODE PLACEHOLDERS: Never use `// ... existing code ...` or ellipses. Always provide full replacement functions or unambiguous code snippets.
+3. Cross-service integrity: Inspect how changes affect all 5 platforms (Client FE/BE, Admin FE/BE, Bot Server) and MySQL.
+
+REQUIRED RESPONSE STRUCTURE:
+### 1. ROOT CAUSE & CROSS-PLATFORM IMPACT
+- Root Cause: Order placement Telegram notifications in `paxyo_bot` (`/api/sendToJohn`) previously included numerical Telegram user ID `(${uid})`, omitted the provider service ID, omitted order quantity, and did not format Telegram handles with `@`.
+- Platforms Touched: 
+  - **Client BE** (`mini-app/api`): `routes/orders.php`, `notify.php`
+  - **Bot Server** (`paxyo_bot`): `bot.js`
+  - **Admin FE/BE** (`mini-app-admin`): `lib/notify.js`
+
+### 2. DATABASE & .ENV CHANGES
+- MySQL / Schema updates: None required (`auth` table contains `tg_id`, `first_name`, and `username` columns; `orders` table contains `service_id` and `quantity`).
+- Environment updates: None required.
+
+### 3. AGENT IMPLEMENTATION PLAN
+
+#### [Bot Server] — `bot.js`
+- Action: Modify
+- Target Section / Function: `app.post('/api/sendToJohn')` when `type === 'neworder'`
+- Original Marker: `msgText = \`📦 Order: ${userName} (${uid}) - ${service} - ${amount} ETB\`;`
+- Replacement Code:
+```javascript
+            } else if (type == "neworder") {
+                const sId = req.body.service_id || req.body.sid || '';
+                const qty = req.body.quantity || req.body.qty || '';
+                let userHandle = '';
+                if (req.body.username) {
+                    const raw = req.body.username.replace(/^@/, '');
+                    if (raw) userHandle = ` (@${raw})`;
+                } else if (uid) {
+                    try {
+                        const [uRows] = await pool.execute('SELECT username FROM auth WHERE tg_id = ? LIMIT 1', [uid]);
+                        if (uRows.length > 0 && uRows[0].username) {
+                            userHandle = ` (@${uRows[0].username.replace(/^@/, '')})`;
+                        }
+                    } catch (e) {}
+                }
+                const serviceInfo = sId ? `Service #${sId}` : '';
+                const qtyInfo = qty ? `Qty: ${qty}` : '';
+                const details = [serviceInfo, qtyInfo].filter(Boolean).join(' | ');
+                const detailsBracket = details ? ` - ${details}` : '';
+                msgText = `📦 Order: ${userName}${userHandle}${detailsBracket} - ${service} - ${amount} ETB`;
+```
+
+#### [Client BE] — `api/notify.php`
+- Action: Modify
+- Target Section / Function: `notifyNewOrder`
+- Original Marker: `function notifyNewOrder($uid, $uuid, $service, $order, $amount, $panel = 'GodOfPanel', $pb = '0')`
+- Replacement Code:
+```php
+function notifyNewOrder($uid, $uuid, $service, $order, $amount, $panel = 'GodOfPanel', $pb = '0', $serviceId = 0, $quantity = 0, $username = '') {
+    return sendNotification('neworder', [
+        'uid' => $uid,
+        'uuid' => $uuid,
+        'service' => $service,
+        'order' => $order,
+        'amount' => $amount,
+        'panel' => $panel,
+        'pb' => $pb,
+        'service_id' => $serviceId,
+        'quantity' => $quantity,
+        'username' => $username
+    ]);
+}
+```
+
+#### [Client BE] — `api/routes/orders.php`
+- Action: Modify
+- Target Section / Function: Route `/orders/place` step 9 Webhook Notification
+- Original Marker: `notifyNewOrder($tgId, $displayName, $serviceData['name'], (string)$dbId, (string)$totalCostEtb, 'GodOfPanel', (string)$user['balance']);`
+- Replacement Code:
+```php
+        try {
+            $displayName = !empty($user['first_name']) ? $user['first_name'] : (!empty($user['username']) ? $user['username'] : 'User');
+            $userHandle = !empty($user['username']) ? $user['username'] : '';
+            notifyNewOrder($tgId, $displayName, $serviceData['name'], (string)$dbId, (string)$totalCostEtb, 'GodOfPanel', (string)$user['balance'], $serviceId, $quantity, $userHandle);
+        } catch (Exception $e) {}
+```
+
+#### [Admin FE] — `lib/notify.js`
+- Action: Modify
+- Target Section / Function: `notifyNewOrder`
+- Original Marker: `export async function notifyNewOrder({ uid, uuid, service, order, amount })`
+- Replacement Code:
+```javascript
+export async function notifyNewOrder({ uid, uuid, service, order, amount, service_id, quantity, username }) {
+    return sendNotification('neworder', { uid, uuid, service, order, amount, service_id, quantity, username });
+}
+```
+
+==================================================
+1. SYSTEM ARCHITECTURE & 5-PLATFORM MAP (FROM MASTER KI)
+==================================================
+- Problem Summary: Order placement bot notification format update (Include Service ID & Quantity, remove numerical User ID, include @username).
+- Affected Services: Client BE, Bot Server, Admin FE/BE.
+- Service Map & Endpoints:
+  * Client FE: `D:\next\apps\mini-app` | https://paxyoo.onrender.com | Service: `paxyoo` (ID: srv-d8u2hq7avr4c73a6ug2g)
+  * Client BE: `D:\next\apps\mini-app\api` | https://back9090-1.onrender.com | Service: `back9090-1` (ID: srv-d8kk5d7avr4c739jnob0)
+  * Admin FE:  `D:\next\apps\mini-app-admin` | https://mini-app-admin.onrender.com | Service: `mini-app-admin` (ID: srv-d8u5550js32c739c3qmg)
+  * Admin BE:  `D:\next\apps\mini-app-admin\server` | https://padmin121-byc7.onrender.com | Service: `padmin121-1` (ID: srv-da62fmmk1f9s738qt07g)
+  * Bot Server:`D:\next\paxyo_bot` | https://pax-bot121.onrender.com | Service: `pax_bot121` (ID: srv-d8p7gl37uimc739tc680)
+
+==================================================
+2. PLATFORM ENVIRONMENT CONFIGURATIONS (.ENV)
+==================================================
+- Bot Server: DB_HOST, DB_PORT, DB_USER, DB_NAME, DB_PASS, BOT_TOKEN
+- Client BE: SITE_URL, BOT_TOKENS, DB credentials, GODOFPANEL_API_KEY, CHAPA_SECRET_KEY
+- Admin BE: SITE_URL, PRIMORE_SERVER_URL, DB credentials, BOT_TOKEN, ADMIN_USERNAME, ADMIN_PASSWORD
+
+==================================================
+3. DATABASE & MYSQL SCHEMA CONTEXT
+==================================================
+- `auth` table: `tg_id`, `username`, `first_name`, `last_name`, `balance`, `is_blocked`, `total_spent`
+- `orders` table: `id`, `user_id`, `api_order_id`, `service_id`, `service_name`, `link`, `quantity`, `charge`, `status`, `created_at`
+- `settings` table: `setting_key`, `setting_value`
+
+==================================================
+4. CODEBASE IMPLEMENTATIONS
+==================================================
+--------------------------------------------------
+PLATFORM: Bot Server
+FILE: bot.js
+--------------------------------------------------
+[Full bot.js code implementation for sendToJohn notification handler]
+
+--------------------------------------------------
+PLATFORM: Client BE
+FILE: api/notify.php
+--------------------------------------------------
+[Full notify.php code implementation]
+
+--------------------------------------------------
+PLATFORM: Client BE
+FILE: api/routes/orders.php
+--------------------------------------------------
+[Full orders.php code implementation]
+
+--------------------------------------------------
+PLATFORM: Admin FE
+FILE: lib/notify.js
+--------------------------------------------------
+[Full lib/notify.js implementation]

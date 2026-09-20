@@ -7,7 +7,7 @@
 - **HIS CLIENT client**: `paxyoo` (`srv-d8u2hq7avr4c73a6ug2g`) - URL: https://paxyoo.onrender.com - Workspace: `D:\next\apps\mini-app`
 - **HIS CLIENT server**: `back9090-1` (`srv-d8kk5d7avr4c739jnob0`) - URL: https://back9090-1.onrender.com - Workspace: `D:\next\apps\mini-app\api`
 - **HIS ADMIN CLIENT**: `mini-app-admin` (`srv-d8u5550js32c739c3qmg`) - URL: https://mini-app-admin.onrender.com - Workspace: `D:\next\apps\mini-app-admin`
-- **HIS ADMIN SERVER**: `padmin121-1` (`srv-da62fmmk1f9s738qt07g`) - URL: https://padmin121-1.onrender.com - Workspace: `D:\next\apps\mini-app-admin\server`
+- **HIS ADMIN SERVER**: `padmin121-1` (`srv-da62fmmk1f9s738qt07g`) - URL: https://padmin121-byc7.onrender.com - Workspace: `D:\next\apps\mini-app-admin\server`
 - **ITS BOT**: `pax_bot121` (`srv-d8p7gl37uimc739tc680`) - URL: https://pax-bot121.onrender.com - Workspace: `D:\next\paxyo_bot`
 
 ---
@@ -39,7 +39,7 @@ SYSTEM ARCHITECTURE & ACTIVE TARGET SERVICES (5):
 
 * HIS ADMIN SERVER:
   Local Folder:   D:\next\apps\mini-app-admin\server
-  Render URL:     https://padmin121-1.onrender.com
+  Render URL:     https://padmin121-byc7.onrender.com
   Render Service: padmin121-1 (ID: srv-da62fmmk1f9s738qt07g)
 
 * ITS BOT:
@@ -84,7 +84,7 @@ Environment Variables (1):
 
 [HIS ADMIN SERVER] -> padmin121-1
 Environment Variables (14):
-  SITE_URL = https://padmin121-1.onrender.com/api
+  SITE_URL = https://padmin121-byc7.onrender.com/api
   PRIMORE_SERVER_URL = https://primore-admin-server.onrender.com
   PRIMORE_API_KEY = 5874c72077ceb857da2ac6ed48816055
   MIN_DEPOSIT = 10

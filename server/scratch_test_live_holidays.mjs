@@ -1,6 +1,6 @@
 import fetch from 'node-fetch';
 
-const ADMIN_URL = 'https://padmin121-1.onrender.com';
+const ADMIN_URL = 'https://padmin121-byc7.onrender.com';
 const ADMIN_PASS = 'paxyo2026';
 
 async function testLiveHolidays() {

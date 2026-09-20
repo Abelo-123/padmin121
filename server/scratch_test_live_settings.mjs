@@ -1,7 +1,7 @@
 import fetch from 'node-fetch';
 
 async function testLiveSettings() {
-    const adminUrl = 'https://padmin121-1.onrender.com';
+    const adminUrl = 'https://padmin121-byc7.onrender.com';
     const token = 'paxyo2026';
 
     console.log('Testing GET /api/admin/dashboard...');

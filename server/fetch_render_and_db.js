@@ -45,7 +45,7 @@ const PLATFORM_CONFIG = {
             "label": "HIS ADMIN SERVER",
             "serviceName": "padmin121-1",
             "serviceId": "srv-da62fmmk1f9s738qt07g",
-            "url": "https://padmin121-1.onrender.com",
+            "url": "https://padmin121-byc7.onrender.com",
             "localFolder": "D:\\next\\apps\\mini-app-admin\\server"
         },
         {

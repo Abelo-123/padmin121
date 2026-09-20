@@ -5,7 +5,9 @@ import { execSync } from 'child_process';
 
 /**
  * AUTO-GENERATED DIAGNOSTIC & KNOWLEDGE TRACKER FOR: Paxyoo Platform
- * Created via initial_architect.js on 2026-09-02T09:20:31.646Z
+ * Created via initial_architect.js on 2026-10-19T11:53:22.295Z
+ * Knowledge base target: VS Code workspace (.github/knowledge/), not the
+ * Antigravity user-profile folder.
  */
 
 const PLATFORM_CONFIG = {
@@ -22,38 +24,41 @@ const PLATFORM_CONFIG = {
     "targetServices": [
         {
             "label": "HIS CLIENT client",
-            "serviceName": "paxyoo",
-            "serviceId": "srv-d8u2hq7avr4c73a6ug2g",
-            "url": "https://paxyoo.onrender.com",
-            "localFolder": "D:\\next\\apps\\mini-app"
+            "serviceName": "miniapp-one-1",
+            "serviceId": "srv-datvk2gu01pc73amo840",
+            "url": "https://miniapp-one-1.onrender.com",
+            "localFolder": "D:\\next\\apps\\apps\\mini-app",
+            "apiKey": "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         },
         {
             "label": "HIS CLIENT server",
             "serviceName": "back9090-1",
-            "serviceId": "srv-d8kk5d7avr4c739jnob0",
-            "url": "https://back9090-1.onrender.com",
-            "localFolder": "D:\\next\\apps\\mini-app\\api"
+            "serviceId": "srv-datvtth7lnhs73eu1cpg",
+            "url": "https://back9090-adyx.onrender.com",
+            "localFolder": "D:\\next\\apps\\apps\\mini-app\\api",
+            "apiKey": "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         },
         {
             "label": "HIS ADMIN CLIENT",
             "serviceName": "mini-app-admin",
             "serviceId": "srv-d8u5550js32c739c3qmg",
             "url": "https://mini-app-admin.onrender.com",
-            "localFolder": "D:\\next\\apps\\mini-app-admin"
+            "localFolder": "D:\\next\\apps\\apps\\mini-app-admin"
         },
         {
             "label": "HIS ADMIN SERVER",
-            "serviceName": "padmin121-1",
-            "serviceId": "srv-da62fmmk1f9s738qt07g",
-            "url": "https://padmin121-1.onrender.com",
-            "localFolder": "D:\\next\\apps\\mini-app-admin\\server"
+            "serviceName": "padmin121",
+            "serviceId": "srv-darq133bc2fs73836npg",
+            "url": "https://padmin121-byc7.onrender.com",
+            "localFolder": "D:\\next\\apps\\apps\\mini-app-admin\\server"
         },
         {
             "label": "ITS BOT",
             "serviceName": "pax_bot121",
-            "serviceId": "srv-d8p7gl37uimc739tc680",
-            "url": "https://pax-bot121.onrender.com",
-            "localFolder": "D:\\next\\paxyo_bot"
+            "serviceId": "srv-dau05huk1f9s739s5m50",
+            "url": "https://pax-bot121-tcqq.onrender.com",
+            "localFolder": "D:\\next\\apps\\apps\\paxyo_bot",
+            "apiKey": "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         }
     ]
 };
@@ -62,8 +67,13 @@ const RENDER_API_KEY = PLATFORM_CONFIG.renderApiKey;
 const EXACT_TARGET_SERVICES = PLATFORM_CONFIG.targetServices;
 const DEFAULT_DB = PLATFORM_CONFIG.dbConfig;
 
-function curlGet(url) {
-    const cmd = `curl.exe -s -H "Authorization: Bearer ${RENDER_API_KEY}" -H "Accept: application/json" "${url}"`;
+function getWorkspaceKiBaseDir(cwd, slug) {
+    return path.join(cwd, '.github', 'knowledge', `${slug}_knowledge`);
+}
+
+function curlGet(url, apiKey) {
+    const key = apiKey || RENDER_API_KEY;
+    const cmd = `curl.exe -s -H "Authorization: Bearer ${key}" -H "Accept: application/json" "${url}"`;
     const stdout = execSync(cmd, { encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 });
     return JSON.parse(stdout);
 }
@@ -79,26 +89,27 @@ function fetchExactTargetRenderServices() {
 
     for (const target of EXACT_TARGET_SERVICES) {
         if (!target || !target.serviceId) continue;
+        const targetApiKey = target.apiKey || RENDER_API_KEY;
         console.log(`🎯 Fetching live env vars & deploy info strictly for [${target.label}] ${target.serviceName} (${target.serviceId})...`);
         let envVars = [];
         let serviceInfo = null;
         let latestDeploy = null;
 
         try {
-            const envData = curlGet(`https://api.render.com/v1/services/${target.serviceId}/env-vars?limit=100`);
+            const envData = curlGet(`https://api.render.com/v1/services/${target.serviceId}/env-vars?limit=100`, targetApiKey);
             envVars = (envData || []).map(e => e.envVar || e);
         } catch (e) {
             console.error(`Failed to fetch env vars for ${target.serviceName}: ${e.message}`);
         }
 
         try {
-            serviceInfo = curlGet(`https://api.render.com/v1/services/${target.serviceId}`);
+            serviceInfo = curlGet(`https://api.render.com/v1/services/${target.serviceId}`, targetApiKey);
         } catch (e) {
             console.error(`Failed to fetch service info for ${target.serviceName}: ${e.message}`);
         }
 
         try {
-            const deploys = curlGet(`https://api.render.com/v1/services/${target.serviceId}/deploys?limit=1`);
+            const deploys = curlGet(`https://api.render.com/v1/services/${target.serviceId}/deploys?limit=1`, targetApiKey);
             if (deploys && deploys.length > 0) {
                 latestDeploy = deploys[0].deploy;
             }
@@ -443,10 +454,10 @@ async function main() {
         fs.writeFileSync(masterMdPath, mdContent, 'utf-8');
         console.log(`✅ Saved master knowledge to: ${masterMdPath}`);
 
-        // Update Antigravity Knowledge Base Artifacts
-        const userHome = process.env.USERPROFILE || process.env.HOME || '';
-        if (userHome) {
-            const kiBaseDir = path.join(userHome, '.gemini', 'antigravity-ide', 'knowledge', `${PLATFORM_CONFIG.platformSlug}_knowledge`);
+        // Update VS Code-readable Knowledge Base (workspace-relative, not user-profile)
+        try {
+            const cwd = process.cwd();
+            const kiBaseDir = getWorkspaceKiBaseDir(cwd, PLATFORM_CONFIG.platformSlug);
             const kiArtifactDir = path.join(kiBaseDir, 'artifacts');
             const kiArtifactPath = path.join(kiArtifactDir, `${PLATFORM_CONFIG.platformSlug}_knowledge.md`);
             const kiMetaPath = path.join(kiBaseDir, 'metadata.json');
@@ -454,7 +465,7 @@ async function main() {
             if (!fs.existsSync(kiArtifactDir)) fs.mkdirSync(kiArtifactDir, { recursive: true });
 
             fs.writeFileSync(kiArtifactPath, mdContent, 'utf-8');
-            console.log(`✅ Updated Antigravity KI artifact: ${kiArtifactPath}`);
+            console.log(`✅ Updated VS Code knowledge artifact: ${kiArtifactPath}`);
 
             const metaObj = {
                 title: `${PLATFORM_CONFIG.platformName} - Master Knowledge Base`,
@@ -464,7 +475,9 @@ async function main() {
                 references: [ masterMdPath, txtPath ]
             };
             fs.writeFileSync(kiMetaPath, JSON.stringify(metaObj, null, 2), 'utf-8');
-            console.log(`✅ Updated Antigravity KI metadata: ${kiMetaPath}`);
+            console.log(`✅ Updated VS Code knowledge metadata: ${kiMetaPath}`);
+        } catch (err) {
+            console.warn(`⚠️ Could not update VS Code knowledge folder (${err.message}). Local project files generated successfully.`);
         }
 
         // Build full ecosystem snapshot — bakes EVERYTHING into generate_prompt_docs.js

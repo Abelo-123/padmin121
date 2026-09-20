@@ -1,63 +1,65 @@
 ================================================================================
 PAXYOO PLATFORM DIAGNOSTIC OVERVIEW
-Generated at: 2026-09-02T10:02:31.915Z
+Generated at: 2026-10-19T11:55:57.826Z
 ================================================================================
 
 SYSTEM ARCHITECTURE & ACTIVE TARGET SERVICES (5):
 --------------------------------------------------------------------------------
 * HIS CLIENT client:
-  Local Folder:   D:\next\apps\mini-app
-  Render URL:     https://paxyoo.onrender.com
-  Render Service: paxyoo (ID: srv-d8u2hq7avr4c73a6ug2g)
+  Local Folder:   D:\next\apps\apps\mini-app
+  Render URL:     https://miniapp-one-1.onrender.com
+  Render Service: miniapp-one-1 (ID: srv-datvk2gu01pc73amo840)
 
 * HIS CLIENT server:
-  Local Folder:   D:\next\apps\mini-app\api
-  Render URL:     https://back9090-1.onrender.com
-  Render Service: back9090-1 (ID: srv-d8kk5d7avr4c739jnob0)
+  Local Folder:   D:\next\apps\apps\mini-app\api
+  Render URL:     https://back9090-adyx.onrender.com
+  Render Service: back9090-1 (ID: srv-datvtth7lnhs73eu1cpg)
 
 * HIS ADMIN CLIENT:
-  Local Folder:   D:\next\apps\mini-app-admin
+  Local Folder:   D:\next\apps\apps\mini-app-admin
   Render URL:     https://mini-app-admin.onrender.com
   Render Service: mini-app-admin (ID: srv-d8u5550js32c739c3qmg)
 
 * HIS ADMIN SERVER:
-  Local Folder:   D:\next\apps\mini-app-admin\server
-  Render URL:     https://padmin121-1.onrender.com
-  Render Service: padmin121-1 (ID: srv-da62fmmk1f9s738qt07g)
+  Local Folder:   D:\next\apps\apps\mini-app-admin\server
+  Render URL:     https://padmin121-byc7.onrender.com
+  Render Service: padmin121 (ID: srv-darq133bc2fs73836npg)
 
 * ITS BOT:
-  Local Folder:   D:\next\paxyo_bot
-  Render URL:     https://pax-bot121.onrender.com
-  Render Service: pax_bot121 (ID: srv-d8p7gl37uimc739tc680)
+  Local Folder:   D:\next\apps\apps\paxyo_bot
+  Render URL:     https://pax-bot121-tcqq.onrender.com
+  Render Service: pax_bot121 (ID: srv-dau05huk1f9s739s5m50)
 
 ================================================================================
 SECTION 1: TARGET RENDER SERVICES LIVE ENVIRONMENT VARIABLES
 ================================================================================
 
-[HIS CLIENT client] -> paxyoo
-Environment Variables (8):
-  DB_PORT = 26020
+[HIS CLIENT client] -> miniapp-one-1
+Environment Variables (10):
+  SITE_URL = https://miniapp-one-1.onrender.com
+  GODOFPANEL_API_KEY = 7aed775ad8b88b50a1706db2f35c5eaf
+  CHAPA_SECRET_KEY = CHASECK-WGUq6JVPIxSmjVSWTebh5UOOcshNscEd
+  BOT_TOKENS = 8869355840:AAHL7O5547sThivGQjUk3gulV3Ck4gnS35E,8685913219:AAEnT8VjtIQv43hNb6SQGQuRxoTJYpqP6wU,8671087034:AAH75-nIpyl1xUlkOO9PCnHE875Zn41P9CE
+  BOT_TOKEN = 8869355840:AAHL7O5547sThivGQjUk3gulV3Ck4gnS35E
   DB_NAME = defaultdb
   DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
   DB_USER = avnadmin
+  DB_PORT = 26020
   DB_HOST = mysql-257083c1-abatejohannes-ad20.d.aivencloud.com
-  CHAPA_SECRET_KEY = CHASECK-WGUq6JVPIxSmjVSWTebh5UOOcshNscEd
-  VITE_CHAPA_PUBLIC_KEY = CHAPUBK-3fWBzd7CeuNFXJOotgRqcDkXeWz1OFrT
-  VITE_NODE_API_URL = https://back9090-1.onrender.com
 ------------------------------------------------------------
 
 [HIS CLIENT server] -> back9090-1
 Environment Variables (10):
-  SITE_URL = back9090-1.onrender.com
-  CHAPA_SECRET_KEY = CHASECK-WGUq6JVPIxSmjVSWTebh5UOOcshNscEd
-  BOT_TOKENS = 8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk,8685913219:AAEnT8VjtIQv43hNb6SQGQuRxoTJYpqP6wU,8671087034:AAH75-nIpyl1xUlkOO9PCnHE875Zn41P9CE
-  DB_PORT = 26020
-  DB_NAME = defaultdb
-  DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
-  DB_USER = avnadmin
-  DB_HOST = mysql-257083c1-abatejohannes-ad20.d.aivencloud.com
+  SITE_URL = https://back9090-adyx.onrender.com
   GODOFPANEL_API_KEY = 7aed775ad8b88b50a1706db2f35c5eaf
-  BOT_TOKEN = 8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk
+  DB_USER = avnadmin
+  DB_PORT = 26020
+  DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
+  DB_NAME = defaultdb
+  DB_HOST = mysql-257083c1-abatejohannes-ad20.d.aivencloud.com
+  CHAPA_SECRET_KEY = CHASECK-WGUq6JVPIxSmjVSWTebh5UOOcshNscEd
+  BOT_TOKENS = 8869355840:AAHL7O5547sThivGQjUk3gulV3Ck4gnS35E,8685913219:AAEnT8VjtIQv43hNb6SQGQuRxoTJYpqP6wU,8671087034:AAH75-nIpyl1xUlkOO9PCnHE875Zn41P9CE
+  BOT_TOKEN = 8869355840:AAHL7O5547sThivGQjUk3gulV3Ck4gnS35E
 ------------------------------------------------------------
 
 [HIS ADMIN CLIENT] -> mini-app-admin
@@ -65,35 +67,22 @@ Environment Variables (1):
   NODE_VERSION = 20
 ------------------------------------------------------------
 
-[HIS ADMIN SERVER] -> padmin121-1
-Environment Variables (14):
-  SITE_URL = https://padmin121-1.onrender.com/api
-  PRIMORE_SERVER_URL = https://primore-admin-server.onrender.com
-  PRIMORE_API_KEY = 5874c72077ceb857da2ac6ed48816055
-  MIN_DEPOSIT = 10
-  MAX_DEPOSIT = 100000
-  GODOFPANEL_API_KEY = 7aed775ad8b88b50a1706db2f35c5eaf
-  DB_USER = avnadmin
-  DB_PORT = 26020
-  DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
-  DB_NAME = defaultdb
-  DB_HOST = mysql-257083c1-abatejohannes-ad20.d.aivencloud.com
-  BOT_TOKEN = 8958935808:AAHIKPlmSFX5YhSMvIQuTUba9QC6QUes5xk
-  ADMIN_USERNAME = admin
-  ADMIN_PASSWORD = paxyo2026
+[HIS ADMIN SERVER] -> padmin121
+Environment Variables (0):
 ------------------------------------------------------------
 
 [ITS BOT] -> pax_bot121
-Environment Variables (5):
-  DB_PORT = 26020
-  DB_NAME = defaultdb
-  DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
+Environment Variables (6):
   DB_USER = avnadmin
+  DB_PORT = 26020
+  DB_PASS = AVNS_D2aSzhI2ObVlQ5HIOw2
+  DB_NAME = defaultdb
   DB_HOST = mysql-257083c1-abatejohannes-ad20.d.aivencloud.com
+  BOT_TOKEN = 8869355840:AAHL7O5547sThivGQjUk3gulV3Ck4gnS35E
 ------------------------------------------------------------
 
 ================================================================================
-SECTION 2: DATABASE OVERVIEW (23 TABLES)
+SECTION 2: DATABASE OVERVIEW (24 TABLES)
 ================================================================================
 
 TABLE: admin_recommended_services (Row Count: 2)
@@ -129,21 +118,23 @@ CREATE TABLE "admin_withdrawals" (
 )
 ------------------------------------------------------------
 
-TABLE: alerts (Row Count: 199)
+TABLE: alerts (Row Count: 200)
 CREATE TABLE "alerts" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
+  "bot_id" varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL,
   "title" varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
   "message" text COLLATE utf8mb4_general_ci NOT NULL,
   "type" varchar(50) COLLATE utf8mb4_general_ci DEFAULT 'info',
   "is_read" tinyint(1) DEFAULT '0',
   "created_at" datetime DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY ("id"),
-  KEY "idx_alerts_user_id" ("user_id")
+  KEY "idx_alerts_user_id" ("user_id"),
+  KEY "idx_alerts_bot_id" ("bot_id")
 )
 ------------------------------------------------------------
 
-TABLE: auth (Row Count: 126)
+TABLE: auth (Row Count: 185)
 CREATE TABLE "auth" (
   "tg_id" bigint NOT NULL,
   "username" varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -176,7 +167,7 @@ CREATE TABLE "auth" (
 )
 ------------------------------------------------------------
 
-TABLE: broadcast_messages (Row Count: 2039)
+TABLE: broadcast_messages (Row Count: 2294)
 CREATE TABLE "broadcast_messages" (
   "id" int NOT NULL AUTO_INCREMENT,
   "broadcast_id" int NOT NULL,
@@ -196,7 +187,7 @@ CREATE TABLE "broadcast_messages" (
 )
 ------------------------------------------------------------
 
-TABLE: broadcasts (Row Count: 15)
+TABLE: broadcasts (Row Count: 17)
 CREATE TABLE "broadcasts" (
   "id" int NOT NULL AUTO_INCREMENT,
   "message" text NOT NULL,
@@ -214,7 +205,6 @@ TABLE: chat_messages (Row Count: 0)
 CREATE TABLE "chat_messages" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" varchar(50) NOT NULL,
-  "bot_id" varchar(50) DEFAULT NULL,
   "message" text NOT NULL,
   "is_admin" tinyint(1) DEFAULT '0',
   "created_at" timestamp NULL DEFAULT CURRENT_TIMESTAMP,
@@ -222,10 +212,11 @@ CREATE TABLE "chat_messages" (
 )
 ------------------------------------------------------------
 
-TABLE: deposits (Row Count: 455)
+TABLE: deposits (Row Count: 669)
 CREATE TABLE "deposits" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" bigint NOT NULL,
+  "bot_id" varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL,
   "amount" decimal(12,2) NOT NULL,
   "tx_ref" varchar(100) COLLATE utf8mb4_general_ci NOT NULL,
   "chapa_tx_ref" varchar(100) COLLATE utf8mb4_general_ci DEFAULT NULL,
@@ -243,7 +234,7 @@ CREATE TABLE "deposits" (
 )
 ------------------------------------------------------------
 
-TABLE: holidays (Row Count: 0)
+TABLE: holidays (Row Count: 15)
 CREATE TABLE "holidays" (
   "id" int NOT NULL AUTO_INCREMENT,
   "name" varchar(255) COLLATE utf8mb4_general_ci NOT NULL,
@@ -251,12 +242,15 @@ CREATE TABLE "holidays" (
   "status" varchar(50) COLLATE utf8mb4_general_ci DEFAULT 'inactive',
   "start_date" date DEFAULT NULL,
   "end_date" date DEFAULT NULL,
+  "category" varchar(50) COLLATE utf8mb4_general_ci DEFAULT 'custom',
+  "is_recurring" tinyint DEFAULT '1',
+  "description" text COLLATE utf8mb4_general_ci,
   PRIMARY KEY ("id"),
   KEY "idx_holidays_status" ("status")
 )
 ------------------------------------------------------------
 
-TABLE: orders (Row Count: 340)
+TABLE: orders (Row Count: 932)
 CREATE TABLE "orders" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" bigint NOT NULL,
@@ -281,7 +275,7 @@ CREATE TABLE "orders" (
 )
 ------------------------------------------------------------
 
-TABLE: otp_verifications (Row Count: 18)
+TABLE: otp_verifications (Row Count: 20)
 CREATE TABLE "otp_verifications" (
   "id" int NOT NULL AUTO_INCREMENT,
   "tg_id" varchar(50) NOT NULL,
@@ -298,13 +292,14 @@ CREATE TABLE "otp_verifications" (
 TABLE: recommended_services (Row Count: 0)
 CREATE TABLE "recommended_services" (
   "id" int NOT NULL AUTO_INCREMENT,
+  "bot_id" varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL,
   "service_id" int NOT NULL,
   PRIMARY KEY ("id"),
   UNIQUE KEY "service_id" ("service_id")
 )
 ------------------------------------------------------------
 
-TABLE: render_env_vars (Row Count: 38)
+TABLE: render_env_vars (Row Count: 27)
 CREATE TABLE "render_env_vars" (
   "id" int NOT NULL AUTO_INCREMENT,
   "service_name" varchar(100) NOT NULL,
@@ -332,7 +327,16 @@ CREATE TABLE "reseller_deposits" (
 )
 ------------------------------------------------------------
 
-TABLE: reseller_withdrawal_requests (Row Count: 17)
+TABLE: reseller_status_cache (Row Count: 0)
+CREATE TABLE "reseller_status_cache" (
+  "reseller_id" varchar(100) NOT NULL,
+  "payload" text NOT NULL,
+  "updated_at" datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY ("reseller_id")
+)
+------------------------------------------------------------
+
+TABLE: reseller_withdrawal_requests (Row Count: 70)
 CREATE TABLE "reseller_withdrawal_requests" (
   "id" int NOT NULL AUTO_INCREMENT,
   "reseller_id" varchar(100) NOT NULL,
@@ -361,6 +365,7 @@ TABLE: service_custom (Row Count: 13)
 CREATE TABLE "service_custom" (
   "id" int NOT NULL AUTO_INCREMENT,
   "service_id" int NOT NULL,
+  "bot_id" varchar(50) COLLATE utf8mb4_general_ci DEFAULT NULL,
   "custom_rate" decimal(10,2) DEFAULT NULL,
   "profit_margin" decimal(5,2) DEFAULT '0.00',
   "is_enabled" tinyint(1) DEFAULT '1',
@@ -391,7 +396,7 @@ CREATE TABLE "services" (
 )
 ------------------------------------------------------------
 
-TABLE: settings (Row Count: 13)
+TABLE: settings (Row Count: 16)
 CREATE TABLE "settings" (
   "setting_key" varchar(255) NOT NULL,
   "setting_value" text,
@@ -400,10 +405,11 @@ CREATE TABLE "settings" (
 )
 ------------------------------------------------------------
 
-TABLE: transactions (Row Count: 702)
+TABLE: transactions (Row Count: 1120)
 CREATE TABLE "transactions" (
   "id" int unsigned NOT NULL AUTO_INCREMENT,
   "user_id" bigint NOT NULL COMMENT 'tg_id from auth table',
+  "bot_id" varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   "type" varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
   "amount" decimal(12,2) NOT NULL COMMENT 'Positive = credit, Negative = debit',
   "balance_after" decimal(12,2) NOT NULL COMMENT 'Snapshot of balance after this transaction',
@@ -419,7 +425,7 @@ CREATE TABLE "transactions" (
 )
 ------------------------------------------------------------
 
-TABLE: user_alerts (Row Count: 11)
+TABLE: user_alerts (Row Count: 37)
 CREATE TABLE "user_alerts" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" bigint NOT NULL,
@@ -436,6 +442,7 @@ TABLE: withdrawals (Row Count: 0)
 CREATE TABLE "withdrawals" (
   "id" int NOT NULL AUTO_INCREMENT,
   "user_id" varchar(255) NOT NULL,
+  "bot_id" varchar(50) DEFAULT NULL,
   "amount" decimal(10,2) NOT NULL,
   "full_name" varchar(255) NOT NULL,
   "bank_name" varchar(255) NOT NULL,

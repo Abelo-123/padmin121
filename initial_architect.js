@@ -1,12 +1,20 @@
 /**
- * PLATFORM INITIAL ARCHITECT & BOOTSTRAP GENERATOR
+ * PLATFORM INITIAL ARCHITECT & BOOTSTRAP GENERATOR (VS Code compatible)
  * ================================================================================
  * Usage:
  *   1. Fill out or update the PLATFORM_CONFIG object below with your new app settings.
  *   2. Run: node initial_architect.js
- *   3. It will generate your customized fetch_render_and_db.js script, setup
- *      AGENT_PROMPT.md, and create the Antigravity IDE Knowledge Base (KI) folder.
+ *   3. It will generate your customized fetch_render_and_db.js script, set up
+ *      AGENT_PROMPT.md, and create a VS Code-readable Knowledge Base (KI) folder
+ *      at .github/knowledge/ inside this workspace (instead of the old
+ *      Antigravity %USERPROFILE%\.gemini\antigravity-ide\knowledge path, which
+ *      VS Code / GitHub Copilot / Claude cannot read since it's outside the
+ *      workspace).
  *      It will ALSO generate PROMPT_DOCUMENTATION.html with the AI Prompt Playbook.
+ *
+ *   NOTE: PLATFORM_CONFIG below contains a live Render API key and a live DB
+ *   password. Treat this file as a secret and do not commit it. Consider moving
+ *   these values into a gitignored .env file and reading them via process.env.
  * ================================================================================
  */
 
@@ -33,45 +41,61 @@ const PLATFORM_CONFIG = {
         database: "defaultdb"
     },
 
-    // Target Services (Add all client, server, admin, and bot microservices here)
+    // Target Services (Supports per-service apiKey for multi-account setups)
     targetServices: [
         {
             label: "HIS CLIENT client",
-            serviceName: "paxyoo",
-            serviceId: "srv-d8u2hq7avr4c73a6ug2g",
-            url: "https://paxyoo.onrender.com",
-            localFolder: "D:\\next\\apps\\mini-app"
+            serviceName: "miniapp-one-1",
+            serviceId: "srv-datvk2gu01pc73amo840",
+            url: "https://miniapp-one-1.onrender.com",
+            localFolder: "D:\\next\\apps\\apps\\mini-app",
+            apiKey: "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         },
         {
             label: "HIS CLIENT server",
             serviceName: "back9090-1",
-            serviceId: "srv-d8kk5d7avr4c739jnob0",
-            url: "https://back9090-1.onrender.com",
-            localFolder: "D:\\next\\apps\\mini-app\\api"
+            serviceId: "srv-datvtth7lnhs73eu1cpg",
+            url: "https://back9090-adyx.onrender.com",
+            localFolder: "D:\\next\\apps\\apps\\mini-app\\api",
+            apiKey: "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         },
         {
             label: "HIS ADMIN CLIENT",
             serviceName: "mini-app-admin",
             serviceId: "srv-d8u5550js32c739c3qmg",
             url: "https://mini-app-admin.onrender.com",
-            localFolder: "D:\\next\\apps\\mini-app-admin"
+            localFolder: "D:\\next\\apps\\apps\\mini-app-admin"
         },
         {
             label: "HIS ADMIN SERVER",
-            serviceName: "padmin121-1",
-            serviceId: "srv-da62fmmk1f9s738qt07g",
-            url: "https://padmin121-1.onrender.com",
-            localFolder: "D:\\next\\apps\\mini-app-admin\\server"
+            serviceName: "padmin121",
+            serviceId: "srv-darq133bc2fs73836npg",
+            url: "https://padmin121-byc7.onrender.com",
+            localFolder: "D:\\next\\apps\\apps\\mini-app-admin\\server"
         },
         {
             label: "ITS BOT",
             serviceName: "pax_bot121",
-            serviceId: "srv-d8p7gl37uimc739tc680",
-            url: "https://pax-bot121.onrender.com",
-            localFolder: "D:\\next\\paxyo_bot"
+            serviceId: "srv-dau05huk1f9s739s5m50",
+            url: "https://pax-bot121-tcqq.onrender.com",
+            localFolder: "D:\\next\\apps\\apps\\paxyo_bot",
+            apiKey: "rnd_fI9uxCb79CI1bV37HBYck89FDAGy"
         }
     ]
 };
+
+// ================================================================================
+// 📁 VS CODE KNOWLEDGE BASE PATH HELPER
+// ================================================================================
+// VS Code extensions (Copilot, Claude, etc.) can only read files that live
+// inside the open workspace folder. Antigravity's old path
+// (%USERPROFILE%\.gemini\antigravity-ide\knowledge) sits outside any workspace,
+// so it's invisible to those tools. We write the same artifacts into
+// `.github/knowledge/<slug>_knowledge/` under the current working directory
+// (the workspace root) instead.
+function getWorkspaceKiBaseDir(cwd, slug) {
+    return path.join(cwd, '.github', 'knowledge', `${slug}_knowledge`);
+}
 
 // ================================================================================
 // 🏗️ STEP 2: GENERATE CUSTOMIZED FETCH_RENDER_AND_DB.JS CODE
@@ -87,6 +111,8 @@ import { execSync } from 'child_process';
 /**
  * AUTO-GENERATED DIAGNOSTIC & KNOWLEDGE TRACKER FOR: ${config.platformName}
  * Created via initial_architect.js on ${new Date().toISOString()}
+ * Knowledge base target: VS Code workspace (.github/knowledge/), not the
+ * Antigravity user-profile folder.
  */
 
 const PLATFORM_CONFIG = ${configJson};
@@ -95,8 +121,13 @@ const RENDER_API_KEY = PLATFORM_CONFIG.renderApiKey;
 const EXACT_TARGET_SERVICES = PLATFORM_CONFIG.targetServices;
 const DEFAULT_DB = PLATFORM_CONFIG.dbConfig;
 
-function curlGet(url) {
-    const cmd = \`curl.exe -s -H "Authorization: Bearer \${RENDER_API_KEY}" -H "Accept: application/json" "\${url}"\`;
+function getWorkspaceKiBaseDir(cwd, slug) {
+    return path.join(cwd, '.github', 'knowledge', \`\${slug}_knowledge\`);
+}
+
+function curlGet(url, apiKey) {
+    const key = apiKey || RENDER_API_KEY;
+    const cmd = \`curl.exe -s -H "Authorization: Bearer \${key}" -H "Accept: application/json" "\${url}"\`;
     const stdout = execSync(cmd, { encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024 });
     return JSON.parse(stdout);
 }
@@ -112,26 +143,27 @@ function fetchExactTargetRenderServices() {
 
     for (const target of EXACT_TARGET_SERVICES) {
         if (!target || !target.serviceId) continue;
+        const targetApiKey = target.apiKey || RENDER_API_KEY;
         console.log(\`🎯 Fetching live env vars & deploy info strictly for [\${target.label}] \${target.serviceName} (\${target.serviceId})...\`);
         let envVars = [];
         let serviceInfo = null;
         let latestDeploy = null;
 
         try {
-            const envData = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}/env-vars?limit=100\`);
+            const envData = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}/env-vars?limit=100\`, targetApiKey);
             envVars = (envData || []).map(e => e.envVar || e);
         } catch (e) {
             console.error(\`Failed to fetch env vars for \${target.serviceName}: \${e.message}\`);
         }
 
         try {
-            serviceInfo = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}\`);
+            serviceInfo = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}\`, targetApiKey);
         } catch (e) {
             console.error(\`Failed to fetch service info for \${target.serviceName}: \${e.message}\`);
         }
 
         try {
-            const deploys = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}/deploys?limit=1\`);
+            const deploys = curlGet(\`https://api.render.com/v1/services/\${target.serviceId}/deploys?limit=1\`, targetApiKey);
             if (deploys && deploys.length > 0) {
                 latestDeploy = deploys[0].deploy;
             }
@@ -476,10 +508,10 @@ async function main() {
         fs.writeFileSync(masterMdPath, mdContent, 'utf-8');
         console.log(\`✅ Saved master knowledge to: \${masterMdPath}\`);
 
-        // Update Antigravity Knowledge Base Artifacts
-        const userHome = process.env.USERPROFILE || process.env.HOME || '';
-        if (userHome) {
-            const kiBaseDir = path.join(userHome, '.gemini', 'antigravity-ide', 'knowledge', \`\${PLATFORM_CONFIG.platformSlug}_knowledge\`);
+        // Update VS Code-readable Knowledge Base (workspace-relative, not user-profile)
+        try {
+            const cwd = process.cwd();
+            const kiBaseDir = getWorkspaceKiBaseDir(cwd, PLATFORM_CONFIG.platformSlug);
             const kiArtifactDir = path.join(kiBaseDir, 'artifacts');
             const kiArtifactPath = path.join(kiArtifactDir, \`\${PLATFORM_CONFIG.platformSlug}_knowledge.md\`);
             const kiMetaPath = path.join(kiBaseDir, 'metadata.json');
@@ -487,7 +519,7 @@ async function main() {
             if (!fs.existsSync(kiArtifactDir)) fs.mkdirSync(kiArtifactDir, { recursive: true });
 
             fs.writeFileSync(kiArtifactPath, mdContent, 'utf-8');
-            console.log(\`✅ Updated Antigravity KI artifact: \${kiArtifactPath}\`);
+            console.log(\`✅ Updated VS Code knowledge artifact: \${kiArtifactPath}\`);
 
             const metaObj = {
                 title: \`\${PLATFORM_CONFIG.platformName} - Master Knowledge Base\`,
@@ -497,7 +529,9 @@ async function main() {
                 references: [ masterMdPath, txtPath ]
             };
             fs.writeFileSync(kiMetaPath, JSON.stringify(metaObj, null, 2), 'utf-8');
-            console.log(\`✅ Updated Antigravity KI metadata: \${kiMetaPath}\`);
+            console.log(\`✅ Updated VS Code knowledge metadata: \${kiMetaPath}\`);
+        } catch (err) {
+            console.warn(\`⚠️ Could not update VS Code knowledge folder (\${err.message}). Local project files generated successfully.\`);
         }
 
         // Build full ecosystem snapshot — bakes EVERYTHING into generate_prompt_docs.js
@@ -550,7 +584,7 @@ main();
 }
 
 // ================================================================================
-// 🚀 STEP 3: INITIALIZE PLATFORM FILES & ANTIGRAVITY KI FOLDER
+// 🚀 STEP 3: INITIALIZE PLATFORM FILES & VS CODE KNOWLEDGE FOLDER
 // ================================================================================
 async function bootstrapPlatform(config) {
     console.log(`=======================================================`);
@@ -566,6 +600,8 @@ async function bootstrapPlatform(config) {
     console.log(`✅ Created customized diagnostic script: ${fetchScriptPath}`);
 
     // 2. Write or update AGENT_PROMPT.md
+    // Also referenced from .github/copilot-instructions.md (see step 2b) so
+    // VS Code / GitHub Copilot picks it up automatically for this workspace.
     const agentPromptPath = path.join(cwd, 'AGENT_PROMPT.md');
     if (!fs.existsSync(agentPromptPath)) {
         let agentPromptContent = `# ${config.platformName.toUpperCase()} — AGENT INSTRUCTIONS & ARCHITECTURE\n\n`;
@@ -576,15 +612,27 @@ async function bootstrapPlatform(config) {
         });
         agentPromptContent += `\n## Operational Guidelines:\n`;
         agentPromptContent += `Run \`node fetch_render_and_db.js\` whenever environment variables or database schemas are updated to keep the system knowledge synced.\n`;
+        agentPromptContent += `\nThe generated knowledge base lives in \`.github/knowledge/${config.platformSlug}_knowledge/\` inside this workspace so Copilot/Claude in VS Code can read it.\n`;
 
         fs.writeFileSync(agentPromptPath, agentPromptContent, 'utf-8');
         console.log(`✅ Initialized AGENT_PROMPT.md: ${agentPromptPath}`);
     }
 
-    // 3. Initialize Antigravity IDE Knowledge Base Directory
-    const userHome = process.env.USERPROFILE || process.env.HOME || '';
-    if (userHome) {
-        const kiBaseDir = path.join(userHome, '.gemini', 'antigravity-ide', 'knowledge', `${config.platformSlug}_knowledge`);
+    // 2b. Point GitHub Copilot at AGENT_PROMPT.md automatically.
+    const githubDir = path.join(cwd, '.github');
+    const copilotInstructionsPath = path.join(githubDir, 'copilot-instructions.md');
+    if (!fs.existsSync(githubDir)) fs.mkdirSync(githubDir, { recursive: true });
+    if (!fs.existsSync(copilotInstructionsPath)) {
+        const copilotInstructions = `# Workspace instructions for ${config.platformName}\n\n` +
+            `See \`AGENT_PROMPT.md\` in the workspace root for architecture and operational guidelines.\n` +
+            `See \`.github/knowledge/${config.platformSlug}_knowledge/artifacts/${config.platformSlug}_knowledge.md\` for the live master knowledge base (services, env vars, DB schema).\n`;
+        fs.writeFileSync(copilotInstructionsPath, copilotInstructions, 'utf-8');
+        console.log(`✅ Created .github/copilot-instructions.md pointing Copilot at the knowledge base.`);
+    }
+
+    // 3. Initialize VS Code-readable Knowledge Base Directory (workspace-relative)
+    try {
+        const kiBaseDir = getWorkspaceKiBaseDir(cwd, config.platformSlug);
         const kiArtifactDir = path.join(kiBaseDir, 'artifacts');
         const kiArtifactPath = path.join(kiArtifactDir, `${config.platformSlug}_knowledge.md`);
         const kiMetaPath = path.join(kiBaseDir, 'metadata.json');
@@ -607,7 +655,9 @@ async function bootstrapPlatform(config) {
             ]
         };
         fs.writeFileSync(kiMetaPath, JSON.stringify(initialMeta, null, 2), 'utf-8');
-        console.log(`✅ Created Antigravity KI Knowledge folder: ${kiBaseDir}`);
+        console.log(`✅ Created VS Code knowledge folder: ${kiBaseDir}`);
+    } catch (err) {
+        console.warn(`⚠️ Could not create VS Code knowledge folder (${err.message}). Proceeding with local project files.`);
     }
 
     // Sync PLATFORM_CONFIG into generate_prompt_docs.js (updates EMBEDDED_CONFIG block)
@@ -624,10 +674,14 @@ async function bootstrapPlatform(config) {
         console.warn('⚠️  generate_prompt_docs.js not found in cwd — skipping prompt docs sync/generation.');
     }
 
+    // Reminder: add the knowledge folder's artifact file to .gitignore exceptions
+    // if secrets (env var values) end up inside it, or keep the whole repo private.
     console.log(`\n=======================================================`);
     console.log(`🎉 ARCHITECT BOOTSTRAP COMPLETE!`);
     console.log(`=======================================================`);
     console.log(`Next step: Run 'node fetch_render_and_db.js' to generate full live diagnostics!`);
+    console.log(`Knowledge base path (open this workspace in VS Code to use Copilot/Claude with it):`);
+    console.log(`  ${getWorkspaceKiBaseDir(cwd, config.platformSlug)}`);
 }
 
 bootstrapPlatform(PLATFORM_CONFIG);

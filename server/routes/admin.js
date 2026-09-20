@@ -378,7 +378,7 @@ router.get('/deposits', async (req, res) => {
         let params = [];
 
         if (botId) {
-            whereConditions.push("(d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)");
+            conditions.push("(d.bot_id = ? OR d.bot_id = '' OR d.bot_id IS NULL)");
             params.push(botId);
         }
 

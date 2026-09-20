@@ -15,9 +15,10 @@ export function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (!stats) return;
     const term = orderSearch.trim();
     if (term === '') {
-      setDashOrders(stats ? stats.recentOrders : []);
+      setDashOrders(stats.recentOrders);
       setDashLoading(false);
       return;
     }
@@ -37,6 +38,7 @@ export function DashboardPage() {
       setLoading(true);
       const data = await getDashboardStats();
       setStats(data);
+      setDashOrders(data.recentOrders);
     } catch (err: any) {
       showToast('error', 'Failed to load dashboard');
     } finally {

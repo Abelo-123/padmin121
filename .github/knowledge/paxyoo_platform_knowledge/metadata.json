@@ -1,0 +1,10 @@
+{
+  "title": "Paxyoo Platform - Master Knowledge Base",
+  "summary": "Unified master knowledge for Paxyoo Platform containing live env vars, services, and database diagnostics.",
+  "created_at": "2026-10-19T11:55:57.858Z",
+  "updated_at": "2026-10-19T11:55:57.858Z",
+  "references": [
+    "D:\\next\\apps\\apps\\mini-app-admin\\PAXYOO_PLATFORM_MASTER_KNOWLEDGE.md",
+    "D:\\next\\apps\\apps\\mini-app-admin\\DYNAMIC_ENV_DB_OVERVIEW.txt"
+  ]
+}
