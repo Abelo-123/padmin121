@@ -46,7 +46,7 @@ export function OrdersPage() {
         </div>
         <div className="search-bar">
           <span className="search-bar__icon">🔍</span>
-          <input className="search-bar__input" placeholder="Search orders..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
+          <input className="search-bar__input" placeholder="Search by Order ID, Service ID, Service Name, User..." value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
         </div>
       </div>
 
@@ -56,7 +56,7 @@ export function OrdersPage() {
             <tr>
               <th>ID</th>
               <th>User</th>
-              <th>Service ID</th>
+              <th>Service Name</th>
               <th>Link</th>
               <th>Starting From</th>
               <th>Qty</th>
@@ -95,7 +95,10 @@ export function OrdersPage() {
                       </div>
                     </div>
                   </td>
-                  <td>{o.service_id}</td>
+                  <td style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={o.service_name ? `${o.service_id} - ${o.service_name}` : String(o.service_id)}>
+                    <span style={{ fontWeight: 700, color: 'var(--accent)' }}>{o.service_id}</span>
+                    {o.service_name && <span style={{ color: '#e2e8f0', marginLeft: 6 }}>- {o.service_name}</span>}
+                  </td>
                   <td style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {linkUrl ? (
                       <a href={formattedLink} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }} title={linkUrl}>

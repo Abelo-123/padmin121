@@ -157,6 +157,7 @@ export interface AdminOrder {
   id: number;
   user_id: string;
   service_id: number;
+  service_name?: string;
   target_link: string;
   quantity: number;
   provider_order_id: string;
