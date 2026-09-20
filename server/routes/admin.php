@@ -1,6 +1,8 @@
 <?php
 /**
  * Admin Routes — Paxyo Admin Panel Backend
+ * SINGLE-BOT DEPLOYMENT: the X-Bot-ID header is informational only.
+ * NEVER add a bot_id predicate to any query: auth/orders/deposits have no bot_id column.
  */
 
 require_once __DIR__ . '/../config.php';
@@ -263,40 +265,59 @@ if ($route === '/admin/orders' && $method === 'GET') {
     try {
         $page = isset($requestData['page']) ? (int)$requestData['page'] : 1;
         $limit = isset($requestData['limit']) ? (int)$requestData['limit'] : 20;
-        $search = isset($requestData['search']) ? $requestData['search'] : '';
+        $search = isset($requestData['search']) ? trim($requestData['search']) : '';
         $status = isset($requestData['status']) ? $requestData['status'] : '';
         $offset = ($page - 1) * $limit;
 
-        $whereClause = 'WHERE 1=1';
+        $whereConditions = [];
         $params = [];
 
-        if (!empty($search)) {
-            $whereClause .= ' AND (o.user_id LIKE :s OR a.username LIKE :s OR a.first_name LIKE :s OR o.target_link LIKE :s)';
-            $params['s'] = "%{$search}%";
-        }
-
         if (!empty($status)) {
-            $whereClause .= ' AND o.status = :status';
+            $whereConditions[] = 'o.status = :status';
             $params['status'] = $status;
         }
 
-        // Total
-        $countQuery = "SELECT COUNT(*) as total FROM orders o LEFT JOIN auth a ON o.user_id = a.tg_id {$whereClause}";
-        $stmt = $pdo->prepare($countQuery);
+        if ($search !== '') {
+            $whereConditions[] = "(
+                CONCAT_WS(' ',
+                    CAST(o.id AS CHAR),
+                    CAST(o.api_order_id AS CHAR),
+                    CAST(o.service_id AS CHAR),
+                    COALESCE(o.service_name, ''),
+                    CAST(o.user_id AS CHAR),
+                    COALESCE(a.username, ''),
+                    COALESCE(a.first_name, ''),
+                    COALESCE(o.target_link, ''),
+                    COALESCE(o.link, ''),
+                    COALESCE(o.custom_fields, '')
+                ) LIKE :search
+            )";
+            $params['search'] = '%' . $search . '%';
+        }
+
+        $whereClause = !empty($whereConditions) ? 'WHERE ' . implode(' AND ', $whereConditions) : '';
+
+        $countSql = "
+            SELECT COUNT(*) as total
+            FROM orders o
+            LEFT JOIN auth a ON o.user_id = a.tg_id
+            {$whereClause}
+        ";
+        $stmt = $pdo->prepare($countSql);
         $stmt->execute($params);
         $total = (int)$stmt->fetch()['total'];
 
-        // Rows
-        $dataQuery = "
-            SELECT o.*, a.username, a.first_name 
-            FROM orders o 
-            LEFT JOIN auth a ON o.user_id = a.tg_id 
-            {$whereClause} 
-            ORDER BY o.created_at DESC LIMIT :limit OFFSET :offset
+        $dataSql = "
+            SELECT o.*, a.username, a.first_name
+            FROM orders o
+            LEFT JOIN auth a ON o.user_id = a.tg_id
+            {$whereClause}
+            ORDER BY o.created_at DESC
+            LIMIT :limit OFFSET :offset
         ";
-        $stmt = $pdo->prepare($dataQuery);
-        foreach ($params as $key => $val) {
-            $stmt->bindValue(":{$key}", $val, PDO::PARAM_STR);
+        $stmt = $pdo->prepare($dataSql);
+        foreach ($params as $k => $v) {
+            $stmt->bindValue(":{$k}", $v, PDO::PARAM_STR);
         }
         $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
         $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
