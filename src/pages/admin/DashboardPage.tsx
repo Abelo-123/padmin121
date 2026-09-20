@@ -1,15 +1,32 @@
 import { useState, useEffect } from 'react';
-import { getDashboardStats, type DashboardStats } from '../../adminApi';
+import { getDashboardStats, getOrders, type DashboardStats, type AdminOrder } from '../../adminApi';
 import { useAdmin } from '../../AdminApp';
 
 export function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [dashOrders, setDashOrders] = useState<AdminOrder[]>([]);
+  const [dashLoading, setDashLoading] = useState(false);
   const { showToast, navigate } = useAdmin();
 
   useEffect(() => {
     loadStats();
   }, []);
+
+  useEffect(() => {
+    if (!stats) return;
+    if (orderSearch.trim() === '') {
+      setDashOrders(stats.recentOrders);
+    } else {
+      setDashLoading(true);
+      getOrders(1, orderSearch, '').then(res => {
+        setDashOrders(res.orders.slice(0, 10));
+      }).catch(() => {
+        setDashOrders([]);
+      }).finally(() => setDashLoading(false));
+    }
+  }, [orderSearch, stats]);
 
   async function loadStats() {
     try {
@@ -69,48 +86,82 @@ export function DashboardPage() {
 
       {/* Recent Orders */}
       <div className="data-table-wrapper" style={{ marginBottom: 20 }}>
-        <div className="data-table-header">
-          <h3 className="data-table-header__title">Recent Orders</h3>
-          <button className="btn btn--secondary btn--sm" onClick={() => navigate('orders')}>View All</button>
+        <div className="data-table-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <h3 className="data-table-header__title" style={{ margin: 0 }}>Recent Orders</h3>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div className="search-bar" style={{ marginBottom: 0 }}>
+              <span className="search-bar__icon">🔍</span>
+              <input className="search-bar__input" placeholder="Search orders..." value={orderSearch} onChange={e => setOrderSearch(e.target.value)} />
+            </div>
+            <button className="btn btn--secondary btn--sm" onClick={() => navigate('orders')}>View All</button>
+          </div>
         </div>
         <table className="data-table">
           <thead>
             <tr>
               <th>ID</th>
               <th>User</th>
-              <th>Service</th>
-              <th>Quantity</th>
+              <th>Service Name</th>
+              <th>Link</th>
+              <th>Starting From</th>
+              <th>Qty</th>
+              <th>Remains</th>
               <th>Cost (ETB)</th>
               <th>Status</th>
+              <th>Provider ID</th>
               <th>Date</th>
             </tr>
           </thead>
           <tbody>
-            {stats.recentOrders.length === 0 ? (
-              <tr><td colSpan={7} className="data-table-empty">No orders yet</td></tr>
-            ) : stats.recentOrders.map(o => (
-              <tr key={o.id}>
-                <td>#{o.id}</td>
-                <td>
-                  <div
-                    className="user-info user-info--clickable"
-                    onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
-                    title="Click to view user in User Management"
-                  >
-                    <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
-                    <div>
-                      <div className="user-info__name">{o.first_name || o.user_id}</div>
-                      {o.username && <div className="user-info__sub">@{o.username}</div>}
+            {dashLoading ? (
+              <tr><td colSpan={11} className="loading-center"><div className="spinner" /></td></tr>
+            ) : dashOrders.length === 0 ? (
+              <tr><td colSpan={11} className="data-table-empty">No orders found</td></tr>
+            ) : dashOrders.map(o => {
+              const orderIdDisplay = o.api_order_id || o.provider_order_id || o.id;
+              const linkUrl = o.target_link || (o as any).link || (o as any).target || '';
+              const formattedLink = linkUrl.startsWith('http') || linkUrl.startsWith('t.me') || linkUrl.startsWith('@')
+                ? (linkUrl.startsWith('@') ? `https://t.me/${linkUrl.slice(1)}` : linkUrl)
+                : (linkUrl ? `https://${linkUrl}` : '');
+              return (
+                <tr key={o.id}>
+                  <td style={{ fontWeight: 600 }}>#{orderIdDisplay}</td>
+                  <td>
+                    <div
+                      className="user-info user-info--clickable"
+                      onClick={() => navigate('users', { search: o.user_id, highlightUserId: o.user_id })}
+                      title="Click to view user in User Management"
+                    >
+                      <div className="user-avatar">{(o.first_name || o.user_id)?.[0]?.toUpperCase() || '?'}</div>
+                      <div>
+                        <div className="user-info__name">{o.first_name || o.user_id}</div>
+                        {o.username && <div className="user-info__sub">@{o.username}</div>}
+                      </div>
                     </div>
-                  </div>
-                </td>
-                <td>{o.service_id}</td>
-                <td>{o.quantity.toLocaleString()}</td>
-                <td>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
-                <td><StatusBadge status={o.status} /></td>
-                <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleDateString()}</td>
-              </tr>
-            ))}
+                  </td>
+                  <td style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={o.service_name ? `${o.service_id} - ${o.service_name}` : String(o.service_id)}>
+                    <span style={{ fontWeight: 700, color: 'var(--accent)' }}>{o.service_id}</span>
+                    {o.service_name && <span style={{ color: '#e2e8f0', marginLeft: 6 }}>- {o.service_name}</span>}
+                  </td>
+                  <td style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {linkUrl ? (
+                      <a href={formattedLink} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }} title={linkUrl}>
+                        {linkUrl}
+                      </a>
+                    ) : (
+                      <span style={{ color: 'var(--text-muted)' }}>—</span>
+                    )}
+                  </td>
+                  <td style={{ fontWeight: 500 }}>{o.start_count ?? (o as any).start_from ?? 0}</td>
+                  <td>{o.quantity.toLocaleString()}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{o.remains ?? 0}</td>
+                  <td style={{ fontWeight: 600 }}>{Number(o.cost ?? (o as any).charge ?? 0).toFixed(2)}</td>
+                  <td><StatusBadge status={o.status} /></td>
+                  <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{o.provider_order_id || (o.api_order_id ? `#${o.id}` : '—')}</td>
+                  <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{new Date(o.created_at).toLocaleDateString()}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

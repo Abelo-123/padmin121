@@ -25,7 +25,7 @@ export function OrdersPage() {
     }
   }, [page, search, statusFilter]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.ceil(total / 20);
 
