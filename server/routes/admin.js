@@ -197,8 +197,8 @@ router.get('/users', async (req, res) => {
         );
 
         const [users] = await pool.execute(
-            `SELECT * FROM auth ${whereClause} ORDER BY ${sortColumn} ${orderDir} LIMIT ? OFFSET ?`,
-            [...params, String(limit), String(offset)]
+            `SELECT * FROM auth ${whereClause} ORDER BY ${sortColumn} ${orderDir} LIMIT ${Math.max(0, Math.trunc(limit) || 0)} OFFSET ${Math.max(0, Math.trunc(offset) || 0)}`,
+            [...params]
         );
 
         return res.json({ users, total: Number(total) });
@@ -340,8 +340,8 @@ router.get('/orders', async (req, res) => {
              FROM orders o 
              LEFT JOIN auth a ON CAST(o.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
              ${whereClause} 
-             ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`,
-            [...params, String(limit), String(offset)]
+             ORDER BY o.created_at DESC, o.id DESC LIMIT ${Math.max(0, Math.trunc(limit) || 0)} OFFSET ${Math.max(0, Math.trunc(offset) || 0)}`,
+            [...params]
         );
 
         const formattedOrders = orders.map(o => {
@@ -412,8 +412,8 @@ router.get('/deposits', async (req, res) => {
              FROM deposits d 
              LEFT JOIN auth a ON CAST(d.user_id AS CHAR) = CAST(a.tg_id AS CHAR) 
              ${whereClause} 
-             ORDER BY d.created_at DESC, d.id DESC LIMIT ? OFFSET ?`,
-            [...params, String(limit), String(offset)]
+             ORDER BY d.created_at DESC, d.id DESC LIMIT ${Math.max(0, Math.trunc(limit) || 0)} OFFSET ${Math.max(0, Math.trunc(offset) || 0)}`,
+            [...params]
         );
 
         const formattedDeposits = deposits.map(dep => ({
